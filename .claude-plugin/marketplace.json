@@ -1,0 +1,6 @@
+{
+  "name": "prodoto",
+  "description": "Prodoto: product work in Claude Code, from an idea to a release.",
+  "owner": { "name": "Prodoto" },
+  "plugins": [{ "name": "prodoto", "source": "./", "description": "Plan the whole feature before any code is written, with a lock that holds until a person approves." }]
+}
