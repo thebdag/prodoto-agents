@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- The right model and effort for each stage and each agent: a section in the README, and rules in the skills and agents. Claude says so when your session's model is too small for planning, and chooses both for every agent it starts.
+
 ## 0.1.0
 
 First version.

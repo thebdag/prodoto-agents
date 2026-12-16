@@ -8,6 +8,8 @@ argument-hint: "[feature]"
 
 A PRD says what the product does and how anyone can tell. It does not say how the code is built.
 
+**Model and effort:** this stage needs `opus` with `high` effort, or `xhigh` for high-risk work. You cannot change your own. If your model is smaller and you have not asked for this feature yet, say so in one line, give the person `/model opus` and `/effort high` (or `xhigh`), and wait until they have switched or told you to go on.
+
 1. **Read.** `references/requirements-guide.md` holds the wording rules and the interview. Read the feature's `intent.md`, the code it touches, earlier specs, `DECISIONS.md` and `LEARNINGS.md`.
 2. **Interview.** Go through the five topics in the guide: problem and measures, scope, behaviour, quality limits, failures. Two to five questions a round, each with a recommended answer that "yes" accepts. Ask only what the code and the records cannot tell you. Go on until no topic holds a guess.
 3. **Agree.** Show a short summary: goal and number, what is left out, the planned requirements with their levels, how each will be tested. Wait for a yes. Skip this only if the person said to write it straight away, or nobody is there to ask; then each gap becomes an assumption (`ASM-001`) or an open question (`OQ-001`).

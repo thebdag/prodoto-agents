@@ -23,6 +23,8 @@ If you are asked to check fixes: look at each one in the files as they are now. 
 
 Read only. Do not change files, git or anything outside.
 
+Your model and effort level were chosen for this work. If it turns out to be more than you can go through properly, do not skim. Say which parts are left and why, so that they can go to a larger model or a higher effort. A point you did not get to is not settled.
+
 Answer with:
 
 **Verdict:** `fix` if there is a defect; otherwise `person` if a risk has not been accepted or the person has to decide something; otherwise `pass`.

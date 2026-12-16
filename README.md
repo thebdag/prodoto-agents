@@ -40,6 +40,24 @@ You need Claude Code and git. It was built and tested with Claude Code 2.1.350 o
 
 Work comes in three sizes. A **small** change needs only a short plan. A **standard** feature has every stage, and two agents argue over the plan and the finished code: one has to prove that it is right, the other that it is wrong. **High-risk** work gets that review at every stage. Claude suggests the size, and you see it again when you approve.
 
+### Pick the right model and effort
+
+**Every stage and every agent has to run on a model and an effort level that fit the work.** Effort is how much Claude thinks before it answers. Too little in the plan is the expensive mistake: what the plan misses, the build runs into. Too much on simple work costs time and usage, and gains nothing.
+
+| Work | Model | Effort | Who sets it |
+| :--- | :--- | :--- | :--- |
+| Intent, PRD and plan | Opus | high; xhigh for high-risk | **you**, with `/model opus` and `/effort high` |
+| A small change, and everything after the plan is approved | Sonnet is enough | medium | **you** |
+| Advocate, adversary, reconciler | Opus | high; xhigh for high-risk | Claude, when it starts them |
+| Executor, for one task of the plan | Haiku, Sonnet or Opus, by how hard the task is | low, medium or high | Claude, when it starts it |
+
+- Claude cannot change the model or effort of your own session. If the model is too small for the stage, it says so before it starts, and waits until you switch or tell it to go on.
+- An agent that finds its work too big for it reports that, and Claude starts it again one step higher.
+- Claude uses Fable for an agent only if you ask for it.
+- Your own settings come first. If `CLAUDE_CODE_EFFORT_LEVEL` is set, it replaces the effort levels above, and your organisation may limit the models.
+
+More about both is in [Claude Code's documentation](https://code.claude.com/docs/en/model-config).
+
 ### The seven checks
 
 1. Every requirement has a pass/fail check.

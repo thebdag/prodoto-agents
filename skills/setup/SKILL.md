@@ -38,6 +38,6 @@ The settings go in `.prodoto.json` at the top of the project.
    - No secrets belong in this file. It is committed with the project.
 4. Not a git repository: say that approvals of a release need git, and offer to run `git init`.
 5. Commit `.prodoto.json` on the default branch, before any feature, once the person agrees. On a feature branch only, the gates would come and go with that branch. If the default branch is protected, the person merges a small pull request with it.
-6. Call `mcp__prodoto__check` to see that the settings are read. Then tell the person, in three lines or fewer: what is on, that `/prodoto:next` starts a feature, and that `/prodoto:status` opens the panel.
+6. Call `mcp__prodoto__check` to see that the settings are read. Then tell the person, in four lines or fewer: what is on, that `/prodoto:next` starts a feature, that `/prodoto:status` opens the panel, and that planning needs a strong model: `/model opus` and `/effort high` before a standard feature.
 
 While the gates are on, the person is asked before any change to `.prodoto.json`. That is meant to happen.

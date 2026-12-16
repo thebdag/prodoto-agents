@@ -38,6 +38,20 @@ A small change starts at Plan: its requirements go in `plan.md`.
 
 The size is written as `size:` at the top of `intent.md` and `plan.md`: `small`, `standard` or `high-risk`. If the two differ, the larger one counts. When two sizes fit, take the larger one and say why. The person sees the size again when they approve.
 
+## Model and effort
+
+Every stage and every agent has to run on a model and an effort level that fit the work. Too little in the plan comes back as a failed build. Too much on simple work is wasted.
+
+| Work | Model | Effort |
+| :--- | :--- | :--- |
+| Intent, PRD and plan of a standard feature | `opus` | `high` |
+| The same for a high-risk one | `opus` | `xhigh` |
+| A small change, and everything after the plan is approved | `sonnet` or larger | `medium` |
+
+- **Your own session:** you cannot change your model or effort; the person can. Before the first stage in the table, compare. If your model is smaller, say so in one line, give them `/model opus` and `/effort high` (or what the table says), and wait until they have switched or told you to go on. Ask once for each feature. You may not be able to see your effort level: then name the one that fits, and go on.
+- **Agents:** you choose for each one, when you start it. The `prodoto:build` and `prodoto:advocate-adversary` skills say how.
+- A larger model than the table says is fine. Do not ask the person to go down.
+
 ## How to talk
 
 - Short, in plain words. Explain a technical term the first time you use it.

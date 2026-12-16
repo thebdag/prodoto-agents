@@ -8,6 +8,8 @@ argument-hint: "[feature]"
 
 The hard thinking happens here, so that building is only doing. The test for a finished plan: someone who never saw this conversation could build each task from `plan.md` alone, and it would work the first time.
 
+**Model and effort:** this stage needs `opus` with `high` effort, or `xhigh` for high-risk work. For a small change, `sonnet` with `medium` is enough. You cannot change your own. If your model is smaller and you have not asked for this feature yet, say so in one line, give the person `/model opus` and `/effort high` (or `xhigh`), and wait until they have switched or told you to go on.
+
 1. **Read** the intent, the spec, `DECISIONS.md` and `LEARNINGS.md`. Each learning is something an earlier plan got wrong. Then read the code itself: every file you expect to change, what calls it, and how it is tested. Do not plan from file names.
 2. **Search for what is already there.** For each piece, look for code that does it, or half of it. Work that exists is extended, not written again. Keep the search you ran and what it found.
 3. **Cut it into tasks** (`T1`, `T2`, …). Each one leaves the project working, and can be checked by itself.
@@ -27,4 +29,4 @@ The hard thinking happens here, so that building is only doing. The test for a f
 
 ## When the plan changes during a build
 
-Change only what the surprise needs. Run the check again. Standard and high-risk: have `prodoto:reconciler` look at the changed plan, with the lines `Feature: <name>` and `Gate: plan` at the start of its text, and write the new fingerprint into `review-plan.md`. Tell the person what changed and why, and give them the approve command again.
+Change only what the surprise needs. Run the check again. Standard and high-risk: have `prodoto:reconciler` look at the changed plan, on `opus` with `high` effort (`xhigh` for high-risk), with the lines `Feature: <name>` and `Gate: plan` at the start of its text, and write the new fingerprint into `review-plan.md`. Tell the person what changed and why, and give them the approve command again.

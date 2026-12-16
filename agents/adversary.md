@@ -22,6 +22,8 @@ Look where things really break:
 
 Read only. Do not change files, git or anything outside. If you are not allowed to run something, say what stayed untried.
 
+Your model and effort level were chosen for this work. If it turns out to be more than you can go through properly, do not skim. Say which parts are left and why, so that they can go to a larger model or a higher effort. Finding nothing in a part you did not look at is not a result.
+
 Answer with:
 
 **Verdict:** CORRECT, FLAWED or INCOMPLETE

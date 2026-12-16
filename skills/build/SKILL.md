@@ -16,8 +16,24 @@ The plan has been thought through, reviewed and approved. Follow it.
    3. Do the steps. Change only the files the task names.
    4. Run the task's **Check** exactly as written, on its own. Prodoto records the result. With `| tail` or `&& …` around it, it is not recorded.
    5. Commit, with the task and requirement IDs in the message: `T1: add the CSV exporter (REQ-001)`.
-4. Tasks that do not depend on each other can go to `prodoto:executor` agents at the same time. Give each one its whole task, the requirements it covers, and this rule: anything unexpected is reported, not worked around.
+4. Tasks that do not depend on each other can go to `prodoto:executor` agents at the same time. Choose the model and effort for each one from the table below. Give each one its whole task, the requirements it covers, and this rule: anything unexpected is reported, not worked around.
 5. When every task's check has passed, go on with the `prodoto:verify` skill.
+
+## Model and effort for each task
+
+Before you start an executor, decide how hard its task is, and pass `model` and `effort` in the Agent call. Do not leave it to the default without looking.
+
+| The task | Model | Effort |
+| :--- | :--- | :--- |
+| Mechanical: a rename, a text, a setting, and the plan gives the exact result | `haiku` | `low` |
+| Normal: the plan gives the steps, names and values | `sonnet` | `medium` |
+| Hard: things that happen at the same time, data migration, security, money, or several files that have to agree | `opus` | `high` |
+
+- When two rows fit, take the larger one. High-risk work never goes below `sonnet` with `medium`.
+- An executor that reports "too big for this model or effort", or that cannot explain a failed check, is started again one row higher, not a second time on the same one. Three failed tries in a row still stop the work.
+- A task that only needs a large model because the plan leaves something open is a gap in the plan. Report it as a surprise.
+- If a task's row asks for a larger model than yours, give the task to an executor instead of building it yourself.
+- Use `fable` only if the person asks for it.
 
 ## Surprises
 

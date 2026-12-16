@@ -8,6 +8,8 @@ argument-hint: "<the idea>"
 
 The intent is what everything later is judged against. If it is wrong, a perfect build is still wrong.
 
+**Model and effort:** this stage needs `opus` with `high` effort, or `xhigh` for high-risk work. You cannot change your own. If your model is smaller and you have not asked for this feature yet, say so in one line, give the person `/model opus` and `/effort high` (or `xhigh`), and wait until they have switched or told you to go on.
+
 1. Look first. Read the code, the docs, the decisions (`DECISIONS.md`) and the learnings (`LEARNINGS.md`) in the records folder that touch this. Never ask for something you can look up.
 2. Ask what only the person knows, two to four questions at a time, each with the answer you recommend. Word them so that "yes" takes your recommendation. Questions that depend on an answer wait for the next round. Stop asking when nothing important is a guess. Always settle:
    - whose problem this is, and what happens today because of it;

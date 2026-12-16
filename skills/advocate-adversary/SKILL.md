@@ -23,6 +23,16 @@ Whoever made the work does not judge it. The advocate and the adversary never se
 
 ## 2. Two agents at once
 
+First choose the model and effort, by what a missed mistake would cost, and pass them as `model` and `effort` in the Agent call:
+
+| What is judged | Model | Effort |
+| :--- | :--- | :--- |
+| A gate of a high-risk feature, or anything that is hard to undo | `opus` | `xhigh` |
+| A gate of a standard feature, and most other work | `opus` | `high` |
+| Outside a gate: something short that is easy to undo | `sonnet` | `high` |
+
+The advocate and the adversary always get the same model and effort. Otherwise the stronger one wins, and not the one that is right. The reconciler never gets less than they had. If one of them reports that it could not go through everything, start it again one step higher, or split the work. Use `fable` only if the person asks for it.
+
 Start `prodoto:advocate` and `prodoto:adversary` in the same message. Give both the same text. For a gate it has to begin with these two lines, because Prodoto records from them that the review took place:
 
 ```
@@ -43,7 +53,7 @@ Start `prodoto:reconciler` with the same first two lines, what was judged, and b
 ## 4. Fix it
 
 - Documents: make the fixes yourself.
-- Code: give the list to `prodoto:executor`, or make small fixes yourself. Run the checks again.
+- Code: give the list to `prodoto:executor`, on `sonnet` with `medium` effort, or `opus` with `high` when a fix is hard, or make small fixes yourself. Run the checks again.
 - Make all the fixes first. Then start `prodoto:reconciler` once more, with the same first two lines, the list, and the changed files. It says whether each fix holds. Any change after that needs another look, because the review is for one exact version.
 
 If the second look still says **fix**, go through it one more time. After that, stop and show the person what will not settle. They can decide it, or waive the reviews with `/prodoto:waive review`.
