@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Claude Code release whose plugin checker this repository is held to. Raise it by hand.
+  CLAUDE_CODE_VERSION: 2.1.350
+  # No telemetry, error reports or update checks from Claude Code on the runner.
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+
+jobs:
+  checks:
+    name: Plugin checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # actions/checkout cannot fetch a SHA-256 repository yet (actions/checkout#1843),
+      # so fetch the commit this run is for with plain git. The repository is public: no token.
+      - name: Check out
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install Claude Code
+        run: npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      - name: Validate the plugin and the marketplace
+        run: |
+          claude plugin validate --strict .
+          claude plugin validate --strict .claude-plugin/marketplace.json
+
+      # Test files stay on the computer they were written on. See "Working on the plugin" in README.md.
+      - name: Tests stay local
+        run: |
+          tracked=$(git ls-files -- tests '*.test.*' '*.spec.*')
+          if [ -n "$tracked" ]; then
+            echo "::error::Test files are committed. They stay local: remove them from the commit."
+            echo "$tracked"
+            exit 1
+          fi
+          echo "No test files are committed."
+
+      - name: Version matches the changelog
+        run: |
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          const version = JSON.parse(readFileSync('.claude-plugin/plugin.json', 'utf8')).version
+          const newest = readFileSync('CHANGELOG.md', 'utf8').match(/^## (\S+)/m)?.[1]
+          if (version !== newest) {
+            console.log(`::error file=CHANGELOG.md::plugin.json says ${version}, but the newest entry in CHANGELOG.md is ${newest ?? 'missing'}.`)
+            process.exit(1)
+          }
+          console.log(`Version ${version} matches CHANGELOG.md.`)
+          EOF
+
+      # Links and pictures that point at files in this repository. Web links are not fetched.
+      - name: Local links resolve
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from 'node:child_process'
+          import { existsSync, readFileSync } from 'node:fs'
+          import { dirname, join } from 'node:path'
+          const files = execFileSync('git', ['ls-files', '*.md'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+          const external = /^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i
+          let broken = 0
+          for (const file of files) {
+            const text = readFileSync(file, 'utf8')
+              .replace(/^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1/gm, '')
+              .replace(/`[^`\n]*`/g, '')
+            const targets = [
+              ...[...text.matchAll(/\]\(\s*<?([^)\s>]+)/g)].map(m => m[1]),
+              ...[...text.matchAll(/\bsrc="([^"]+)"/g)].map(m => m[1]),
+              ...[...text.matchAll(/\bsrcset="([^"]+)"/g)].flatMap(m => m[1].split(',').map(s => s.trim().split(/\s+/)[0])),
+            ]
+            for (const target of targets) {
+              if (external.test(target)) continue
+              const path = decodeURIComponent(target.split(/[?#]/)[0])
+              if (!path) continue
+              const full = path.startsWith('/') ? path.slice(1) : join(dirname(file), path)
+              if (!existsSync(full)) {
+                console.log(`::error file=${file}::Broken link: ${target}`)
+                broken++
+              }
+            }
+          }
+          if (broken) process.exit(1)
+          console.log(`Local links resolve in ${files.length} Markdown files.`)
+          EOF

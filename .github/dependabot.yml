@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Keeps the pinned actions in .github/workflows up to date. Claude Code's version is raised by hand.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
