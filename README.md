@@ -10,6 +10,13 @@ Claude does the work: intent, PRD (product requirements), plan, build, verify, s
 
 A control plane decides what may happen, apart from the agents that do the work. Here it is code, not instructions to the model. While the gates are on, it judges Claude's edits and commands before they run, and looks for unplanned changes after.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark.png">
+  <img src="assets/panel-light.png" alt="Two views of the Prodoto panel. First, the plan passes seven of seven checks and the code is locked until a person approves. Second, work has stopped because a command changed a file the plan does not name.">
+</picture>
+
+*The panel, with an example feature.*
+
 | Control | What it does |
 | :--- | :--- |
 | **Plan gate** | Claude cannot edit your code until the plan passes seven checks and you approve it. Then it may edit only the files the plan names. |

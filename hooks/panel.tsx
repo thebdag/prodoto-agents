@@ -140,7 +140,7 @@ export function draw($: EngineInterface, e: RenderInput<'Pane'>, now: Snapshot) 
       <Text weight="bold" size="heading" color={view.stops.length > 0 ? 'warning' : isOpen || view.stage === 'ship' || view.stage === 'done' ? 'success' : 'text'}>
         {view.stops.length > 0 ? 'Work has stopped' : state}
       </Text>
-      <Text dimColor>{isOpen ? 'Only for the files the plan names.' : `${view.lockReason.charAt(0).toUpperCase()}${view.lockReason.slice(1)}.`}</Text>
+      <Text dimColor>{isOpen ? 'Only for the files the plan names.' : `${view.lockReason.charAt(0).toUpperCase()}${view.lockReason.slice(1).replace(/\.$/, '')}.`}</Text>
     </Box>
   )
 
