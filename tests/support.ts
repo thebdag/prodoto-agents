@@ -23,6 +23,8 @@ export type Options = {
   files: Record<string, string>
   /** The label the person picks for each question. */
   answer?: (question: string) => string
+  /** A disk like macOS's or Windows': `src/Orders.ts` finds `src/orders.ts`, and names keep the spelling they were made with. */
+  isCaseBlind?: boolean
 }
 
 const ran = (exitCode: number, stdout = ''): ProcessRunResult => ({ exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
@@ -33,7 +35,10 @@ export function fakeProject(on: On, options: Options): Fake {
   const files = new Map(Object.entries(options.files).map(([path, text]) => [at(path), text]))
   const asked: string[] = []
   const toasts: string[] = []
-  const isDir = (path: string) => path === '/' || [...files.keys()].some(one => one.startsWith(`${path}/`))
+  const same = (one: string, two: string) => (options.isCaseBlind ? one.toLowerCase() === two.toLowerCase() : one === two)
+  const under = (path: string, dir: string) => same(path.slice(0, dir.length + 1), `${dir}/`)
+  const stored = (path: string) => [...files.keys()].find(one => same(one, path)) ?? path
+  const isDir = (path: string) => path === '/' || [...files.keys()].some(one => under(one, path))
   const missing = (path: string) => ({ deny: `ENOENT: no such file or directory, '${path}'` })
 
   mock.store(on)
@@ -43,23 +48,24 @@ export function fakeProject(on: On, options: Options): Fake {
   on('session.root', () => ({ value: ROOT }))
 
   on('fs.read', (_, e) => {
-    const text = files.get(e.path)
+    const text = files.get(stored(e.path))
     return text === undefined ? missing(e.path) : { value: text }
   })
   on('fs.write', (_, e) => {
-    files.set(e.path, e.text)
+    files.set(stored(e.path), e.text)
     return { value: undefined }
   })
-  on('fs.exists', (_, e) => ({ value: files.has(e.path) || isDir(e.path) }))
+  on('fs.exists', (_, e) => ({ value: files.has(stored(e.path)) || isDir(e.path) }))
   on('fs.stat', (_, e) => {
-    if (!files.has(e.path) && !isDir(e.path)) return missing(e.path)
-    const kind = files.has(e.path) ? 'file' : 'dir'
-    return { value: { kind, size: files.get(e.path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: e.path } }
+    const path = stored(e.path)
+    if (!files.has(path) && !isDir(e.path)) return missing(e.path)
+    const kind = files.has(path) ? 'file' : 'dir'
+    return { value: { kind, size: files.get(path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: path } }
   })
   on('fs.list', (_, e) => {
     const found = new Map<string, FsEntry['kind']>()
     for (const path of files.keys()) {
-      if (!path.startsWith(`${e.path}/`)) continue
+      if (!under(path, e.path)) continue
       const [name = '', ...below] = path.slice(e.path.length + 1).split('/')
       found.set(name, below.length > 0 ? 'dir' : 'file')
     }

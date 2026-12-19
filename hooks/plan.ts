@@ -35,8 +35,13 @@ export type ReadinessInput = {
   testCommand: string
   sources: Source[]
   duplicateDecisions: string[]
-  /** Planned paths that are on disk now. */
+  /** Planned paths that are on disk now, spelled as the plan spells them. */
   existing: ReadonlySet<string>
+  /**
+   * Planned paths with a name the disk has only in other letter case: the disk's spelling, up to that name. macOS and
+   * Windows take the two for one name; Git and the gate do not.
+   */
+  spelled: ReadonlyMap<string, string>
   /** Paths an earlier approved version of this plan already created. */
   ours: ReadonlySet<string>
 }
@@ -209,7 +214,11 @@ function checkTasks(input: ReadinessInput, list: Task[]): string[] {
     const slot = unfinished(task.raw)
     if (slot) problems.push(`${task.id} still has "${slot}" in it. ${IF_MEANT}`)
     for (const file of task.files) {
-      if (!file.isNew && !file.path.includes('*') && !input.existing.has(file.path) && !input.ours.has(file.path)) {
+      const disk = input.spelled.get(file.path)
+      if (disk !== undefined) {
+        const plan = file.path.split('/').slice(0, disk.split('/').length).join('/')
+        problems.push(`${task.id}: the plan has \`${plan}\` where the disk has \`${disk}\`. Git tells the two apart; macOS and Windows do not. Use the disk's spelling, or another name.`)
+      } else if (!file.isNew && !file.path.includes('*') && !input.existing.has(file.path) && !input.ours.has(file.path)) {
         problems.push(`${task.id}: \`${file.path}\` does not exist. Fix the path, or mark it (new).`)
       }
     }

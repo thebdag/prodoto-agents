@@ -339,7 +339,7 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     if (merge.after.some(sub => sub !== 'fetch')) return alone('`gh pr merge`')
     if (merge.argv.some(word => /[$`*{]/.test(word))) return 'Prodoto: write the pull request number out, so it can be checked against the approved release.'
     const pr = await pullRequest($, dir, merge.argv)
-    if (!pr) return 'Prodoto: the pull request could not be read with `gh pr view`, so it cannot be compared with the approved release.'
+    if (!pr) return 'Prodoto: the pull request could not be read with `gh pr view`, so it cannot be compared with the approved release. Check that `gh` is installed, signed in and on the PATH Claude Code started with.'
     if (!(await fetchCommit($, dir, pr.head))) return `Prodoto: commit ${pr.head.slice(0, 9)} of the pull request is not in this copy. Run \`git fetch\` and try again.`
     if (await isApprovedCode($, project, dir, mainRefs(await defaultBranch($, project), true), pr.head, approved)) return ''
     return `Prodoto: the code in pull request ${pr.number} is not the code a person approved for release. ${ASK_RELEASE}`
