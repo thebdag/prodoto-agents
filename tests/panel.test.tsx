@@ -14,9 +14,6 @@ const PANE = {
 test('the panel shows the feature, why the code is locked and how ready the plan is', async ($, on) => {
   const without = CSV_PLAN.replace('## Needs a person\nnone\n', '')
   fakeProject(on, { files: { '.prodoto.json': GATED, 'docs/aisdlc/csv-export/plan.md': without } })
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__prodoto__${e.name}` } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
 
   for (const surface of ['terminal', 'desktop'] as const) {

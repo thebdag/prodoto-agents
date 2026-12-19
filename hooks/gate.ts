@@ -7,6 +7,7 @@ import { changedFiles, currentBranch, defaultBranch, fetchCommit, hasTracked, is
 import { isPlanned } from './plan'
 import { CONFIG, findProject, gatedRoots, LEARNINGS, LEDGER, parentOf, realPath, releasedCode, resolvePath, within, type Project } from './project'
 import { cleanUpTargets, gitArgs, lockedRefusal, merges, parse, personOnly, plainWrites, runsText, withoutQuotedText, writesAnyway, withoutWrittenText, type Command, type Merge, type OnBranch, type Part } from './shell'
+import { sentence } from './text'
 
 export type Call = { tool: string; input: unknown; isReadOnly: boolean; agent: string }
 
@@ -129,12 +130,12 @@ export function lockedText(project: Project, locks: readonly Lock[]): string {
   const near = [...locks].reverse().find(one => !one.release && (one.stops.length > 0 || one.last)) ?? locks.findLast(one => !one.release)
   const closed = locks.findLast(one => one.release)
   if (!near && closed) {
-    return `Prodoto: the code is locked. "${closed.docs.name}": ${closed.reason}. To change it again, update its plan.md and a person types /prodoto:approve plan ${closed.docs.name}. For something new, start with /prodoto:next.`
+    return `Prodoto: the code is locked. "${closed.docs.name}": ${sentence(closed.reason)} To change it again, update its plan.md and a person types /prodoto:approve plan ${closed.docs.name}. For something new, start with /prodoto:next.`
   }
   if (!near) {
     return 'Prodoto: the code is locked, because no feature has an approved plan. Start with /prodoto:next. A small fix needs only a short plan.'
   }
-  return `Prodoto: the code is locked. "${near.docs.name}": ${near.reason}. Run /prodoto:next (or the mcp__prodoto__check tool) to see what is missing. ${NOT_AROUND}`
+  return `Prodoto: the code is locked. "${near.docs.name}": ${sentence(near.reason)} Run /prodoto:next (or the mcp__prodoto__check tool) to see what is missing. ${NOT_AROUND}`
 }
 
 // ---------------------------------------------------------------- the shell

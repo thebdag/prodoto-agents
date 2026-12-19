@@ -21,7 +21,7 @@ import {
 import { changedFiles, codeHash, head, userName } from './git'
 import { isPlanned, proof } from './plan'
 import { addReleased, changeLedger, definedIds, featureNames, LEARNINGS, readText, recordsOf, stateOf, type Project } from './project'
-import { short, squash } from './text'
+import { sentence, short, squash } from './text'
 
 const NO_PROJECT = 'Prodoto is not set up in this project. Run /prodoto:setup.'
 
@@ -134,7 +134,7 @@ async function approvePlan($: EngineInterface, project: Project, lock: Lock): Pr
 
 async function releaseProblems($: EngineInterface, project: Project, lock: Lock, code: string): Promise<string[]> {
   const { docs, ledger } = lock
-  if (!lock.approval) return [`The plan is not approved: ${lock.reason}.`]
+  if (!lock.approval) return [`The plan is not approved: ${sentence(lock.reason)}`]
   if (code === '') return ['This project is not in git, so a release cannot be tied to its code. Run git init and commit first.']
   const problems = await treeProblems($, project, lock)
   const waived = new Set(liveWaivers(ledger, today(await $.clock.now())).map(one => one.item))
@@ -323,7 +323,7 @@ export async function surprise($: EngineInterface, project: Project | undefined,
     surprises: [...old.surprises, { what, needs: one.needs, task: one.task, at }],
     stops: isStop ? [...old.stops, { kind: 'surprise', detail: `${what} (needs a ${one.needs}).`, files: [], at, clearedAt: '' }] : old.stops,
   }))
-  $.ui.toast(isStop && project.config.gates ? `Surprise: ${what} Work has stopped.` : `Surprise: ${what}`, { timeoutMs: 12_000 })
+  $.ui.toast(`Surprise: ${sentence(what)}${isStop && project.config.gates ? ' Work has stopped.' : ''}`, { timeoutMs: 12_000 })
   if (isStop && !project.config.gates) return `Recorded. Stop here, although the gates are off. Tell the person what you found and what you suggest, and update plan.md once they agree.`
   return isStop
     ? `Recorded, and the code is locked again. Tell the person what you found and what you suggest. Update plan.md, then they type /prodoto:approve plan ${name}.`
@@ -351,7 +351,7 @@ export function describe(view: FeatureView, isGated: boolean): string {
     `${view.title} (${view.name}), ${view.size}`,
     railText(view),
     '',
-    !isGated ? 'The gates are off: nothing is blocked.' : view.isLocked ? `Code is locked: ${view.lockReason}.` : 'Code is open for the files the plan names.',
+    !isGated ? 'The gates are off: nothing is blocked.' : view.isLocked ? `Code is locked: ${sentence(view.lockReason)}` : 'Code is open for the files the plan names.',
     `Ready: ${view.ready} of 7`,
     ...view.checks.flatMap(one => [
       `  ${one.waived ? '~' : one.ok ? '✓' : '✗'} ${one.id}. ${one.title}${one.waived ? ' (waived)' : ''}`,

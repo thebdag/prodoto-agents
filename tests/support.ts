@@ -2,7 +2,7 @@
 // Each hook here stands for the engine beneath the plugin: files, git, the clock and the person.
 
 import type { FsEntry, On, ProcessRunResult } from 'claude-code'
-import { mock } from 'claude-code/testing'
+import { mock, type MockClock } from 'claude-code/testing'
 
 export const ROOT = '/work'
 export const NOW = Date.parse('2030-01-15T10:00:00Z')
@@ -12,6 +12,10 @@ export type Fake = {
   files: Map<string, string>
   /** The questions the plugin put to the person, in order. */
   asked: string[]
+  /** The clock the plugin reads, starting at NOW. */
+  clock: MockClock
+  /** The toasts the plugin showed, in order. */
+  toasts: string[]
 }
 
 export type Options = {
@@ -28,11 +32,13 @@ const at = (path: string) => `${ROOT}/${path}`
 export function fakeProject(on: On, options: Options): Fake {
   const files = new Map(Object.entries(options.files).map(([path, text]) => [at(path), text]))
   const asked: string[] = []
+  const toasts: string[] = []
   const isDir = (path: string) => path === '/' || [...files.keys()].some(one => one.startsWith(`${path}/`))
   const missing = (path: string) => ({ deny: `ENOENT: no such file or directory, '${path}'` })
 
   mock.store(on)
-  mock.clock(on, { now: NOW })
+  const clock = mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
   on('session.root', () => ({ value: ROOT }))
 
@@ -68,8 +74,14 @@ export function fakeProject(on: On, options: Options): Fake {
     return { value: ran(128) }
   })
 
-  // The engine allows what no plugin above refused.
+  // The engine allows what no plugin above refused, and shows the panel, the tools and the toasts.
   on('tool.check', () => ({ decision: 'allow' }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__prodoto__${e.name}` } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
 
   on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
     const question = e.questions[0]?.question ?? ''
@@ -78,7 +90,7 @@ export function fakeProject(on: On, options: Options): Fake {
     return { result: { questions: e.questions, answers: { [question]: label } }, text: `"${question}"="${label}"` }
   })
 
-  return { files, asked }
+  return { files, asked, clock, toasts }
 }
 
 /** The settings file of a project whose gates are on. */

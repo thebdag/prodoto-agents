@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { canonical, fields, frontmatter, isBlank, section, sha256, short, tableRows, unfinished, withoutComments } from '../hooks/text'
+import { canonical, fields, frontmatter, isBlank, section, sentence, sha256, short, tableRows, unfinished, withoutComments } from '../hooks/text'
 
 describe('unfinished', () => {
   test('finds placeholders and template slots, but not inside code', () => {
@@ -14,6 +14,27 @@ describe('unfinished', () => {
   test('isBlank sees dashes, bars and emphasis as nothing', () => {
     expect(isBlank(' - | — **  ')).toBe(true)
     expect(isBlank('none')).toBe(false)
+  })
+})
+
+describe('sentence', () => {
+  test('ends a text with one full stop, however many it had', () => {
+    expect(sentence('nobody has approved the plan yet')).toBe('nobody has approved the plan yet.')
+    expect(sentence('work stopped: a key is needed (needs a new risk decision).')).toBe('work stopped: a key is needed (needs a new risk decision).')
+    expect(sentence('two stops..')).toBe('two stops.')
+    expect(sentence('spaces after it.  \n')).toBe('spaces after it.')
+    expect(sentence('ends in code `npm test`')).toBe('ends in code `npm test`.')
+  })
+
+  test('keeps a question mark, an exclamation mark or an ellipsis', () => {
+    expect(sentence('is the key needed?')).toBe('is the key needed?')
+    expect(sentence('stop!')).toBe('stop!')
+    expect(sentence('and more…')).toBe('and more…')
+  })
+
+  test('leaves nothing as nothing', () => {
+    expect(sentence('')).toBe('')
+    expect(sentence(' . ')).toBe('')
   })
 })
 

@@ -24,6 +24,12 @@ export function squash(text: string): string {
   return text.trim().replace(/\s+/g, ' ')
 }
 
+/** `text` ending a sentence: with one full stop, whether it had none or some, unless it ends in `?`, `!` or `…`. */
+export function sentence(text: string): string {
+  const said = text.trim().replace(/[\s.]+$/, '')
+  return said === '' || /[?!…]$/.test(said) ? said : `${said}.`
+}
+
 /** The `key: value` lines between the opening `---` marks. */
 export function frontmatter(text: string): Record<string, string> {
   const block = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)
