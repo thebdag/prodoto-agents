@@ -1,0 +1,116 @@
+// A project on a disk that lives in memory, for tests that go through Claude Code's engine.
+// Each hook here stands for the engine beneath the plugin: files, git, the clock and the person.
+
+import type { FsEntry, On, ProcessRunResult } from 'claude-code'
+import { mock } from 'claude-code/testing'
+
+export const ROOT = '/work'
+export const NOW = Date.parse('2030-01-15T10:00:00Z')
+
+export type Fake = {
+  /** Every file, by its full path. The plugin's writes land here too. */
+  files: Map<string, string>
+  /** The questions the plugin put to the person, in order. */
+  asked: string[]
+}
+
+export type Options = {
+  /** Files by their path in the project. */
+  files: Record<string, string>
+  /** The label the person picks for each question. */
+  answer?: (question: string) => string
+}
+
+const ran = (exitCode: number, stdout = ''): ProcessRunResult => ({ exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
+
+const at = (path: string) => `${ROOT}/${path}`
+
+export function fakeProject(on: On, options: Options): Fake {
+  const files = new Map(Object.entries(options.files).map(([path, text]) => [at(path), text]))
+  const asked: string[] = []
+  const isDir = (path: string) => path === '/' || [...files.keys()].some(one => one.startsWith(`${path}/`))
+  const missing = (path: string) => ({ deny: `ENOENT: no such file or directory, '${path}'` })
+
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('session.cwd', () => ({ value: ROOT }))
+  on('session.root', () => ({ value: ROOT }))
+
+  on('fs.read', (_, e) => {
+    const text = files.get(e.path)
+    return text === undefined ? missing(e.path) : { value: text }
+  })
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.exists', (_, e) => ({ value: files.has(e.path) || isDir(e.path) }))
+  on('fs.stat', (_, e) => {
+    if (!files.has(e.path) && !isDir(e.path)) return missing(e.path)
+    const kind = files.has(e.path) ? 'file' : 'dir'
+    return { value: { kind, size: files.get(e.path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: e.path } }
+  })
+  on('fs.list', (_, e) => {
+    const found = new Map<string, FsEntry['kind']>()
+    for (const path of files.keys()) {
+      if (!path.startsWith(`${e.path}/`)) continue
+      const [name = '', ...below] = path.slice(e.path.length + 1).split('/')
+      found.set(name, below.length > 0 ? 'dir' : 'file')
+    }
+    return { value: [...found].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: NOW, isLink: false })) }
+  })
+
+  // The project is not a git repository. Git still knows who the person is, for signing approvals.
+  on('process.run', (_, e) => {
+    const said = e.argv.join(' ')
+    if (said === 'git config user.name') return { value: ran(0, 'Pat Lee\n') }
+    if (said === 'git config user.email') return { value: ran(0, 'pat@example.com\n') }
+    return { value: ran(128) }
+  })
+
+  // The engine allows what no plugin above refused.
+  on('tool.check', () => ({ decision: 'allow' }))
+
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const question = e.questions[0]?.question ?? ''
+    asked.push(question)
+    const label = options.answer?.(question) ?? e.questions[0]?.options[0]?.label ?? ''
+    return { result: { questions: e.questions, answers: { [question]: label } }, text: `"${question}"="${label}"` }
+  })
+
+  return { files, asked }
+}
+
+/** The settings file of a project whose gates are on. */
+export const GATED = JSON.stringify({ gates: true, recordsDir: 'docs/aisdlc', testCommand: 'npm test' })
+
+/** A small feature whose plan passes all seven readiness checks. */
+export const CSV_PLAN = `---
+feature: csv-export
+size: small
+---
+
+# Plan: Export orders to CSV
+
+## Requirements
+- **REQ-001** [MUST]: The orders page MUST offer a CSV file of the orders shown.
+  - *Acceptance Criteria*: Given two orders, when the person exports them, then the file has a header row and two rows.
+
+## Tasks
+
+### T1: Add the exporter
+- **Covers:** REQ-001
+- **Files:** \`src/export.ts\` (new), \`src/export.test.ts\` (new)
+- **Depends on:** none
+- **Do:**
+  1. Write \`toCsv(orders)\` that returns the header row and one row per order.
+- **Check:** \`npm test -- export\`
+- **Already there?:** \`rg -i csv src\` found nothing.
+
+## Needs a person
+none
+
+## Real-world proof
+- **Run:** \`node scripts/export-sample.js\`
+- **Pass when:** The file it writes opens in a spreadsheet with two rows of orders.
+`

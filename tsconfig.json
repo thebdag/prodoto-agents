@@ -1,0 +1,19 @@
+{
+  // Type-checks the hooks and the tests. Nothing is emitted: Claude Code runs the .ts files itself.
+  // dev/claude-code.d.ts is the API of the Claude Code version CI pins (CLAUDE_CODE_VERSION).
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "types": [],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "react",
+    "jsxFactory": "h",
+    "jsxFragmentFactory": "Fragment"
+  },
+  "include": ["dev", "hooks", "types", "tests"]
+}

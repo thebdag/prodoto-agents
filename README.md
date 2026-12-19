@@ -55,7 +55,7 @@ You run it with commands that Claude cannot use. `waive` skips one check, here n
 
 Then type `/prodoto:setup` in your project. It asks where records live, whether the gates are on (off, nothing is blocked), who can approve, your test command, and what counts as a deploy.
 
-You need git, and GitHub's `gh` tool to merge pull requests. Tested on Linux with Claude Code 2.1.350, not yet on macOS or Windows.
+You need git, and GitHub's `gh` tool to merge pull requests. Tested on Linux with Claude Code 2.1.353, not yet on macOS or Windows.
 
 ## Use
 
@@ -75,7 +75,21 @@ Prodoto has no server and collects nothing. Claude Code's own folder keeps the p
 
 ## Working on the plugin
 
-The control plane is in `hooks/`, the stages in `skills/`, the agents in `agents/`. Run your copy with `claude --plugin-dir .`. The automated tests are not in this repository.
+The control plane is in `hooks/`, the stages in `skills/`, the agents in `agents/`, and the tests in `tests/`. Run your copy with `claude --plugin-dir .`.
+
+With Node 22 or later and Claude Code installed, these are the checks CI runs:
+
+```
+npm ci                                                            # TypeScript, for the type-check
+claude plugin validate --strict .                                 # the plugin, read as Claude Code reads it
+claude plugin validate --strict .claude-plugin/marketplace.json
+npx tsc -p .                                                      # type-check hooks/, types/ and tests/
+claude plugin test .                                              # the tests
+```
+
+`npm run validate`, `npm run typecheck` and `npm test` do the same. `claude plugin test` loads the plugin into Claude Code's own engine, as a session does. Each test gives it a project that lives in memory, so the tests need no network, API key or git repository.
+
+`dev/` holds the types Claude Code writes for plugins, from the version that CI pins in `.github/workflows/ci.yml`. To raise that version, run the new one with `claude --plugin-dir .`, then replace what is in `dev/` with the `claude-code` and `claude-code-tools` folders it writes to `.claude-plugin/types/`.
 
 ## Licence
 
