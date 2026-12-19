@@ -179,11 +179,34 @@ async function sourcesFor($: EngineInterface, project: Project, name: string): P
   return { sources, duplicates: [...new Set(ids.filter((id, at) => ids.indexOf(id) !== at))] }
 }
 
+/**
+ * Whether `path` is on disk spelled as it is, and if not, the disk's spelling up to the first name it has only in other
+ * letter case ('' if none). Each folder is listed, as `$.fs.exists` on macOS and Windows says yes to either spelling.
+ */
+async function onDisk($: EngineInterface, root: string, path: string, listed: Map<string, Promise<string[]>>) {
+  const parts = path.split('/')
+  for (const [at, name] of parts.entries()) {
+    const dir = [root, ...parts.slice(0, at)].join('/')
+    const names = listed.get(dir) ?? $.fs.list(dir).then(all => all.map(one => one.name), () => [])
+    listed.set(dir, names)
+    const all = await names
+    if (all.includes(name)) continue
+    const other = all.find(one => one.toLowerCase() === name.toLowerCase())
+    return { isThere: false, spelled: other === undefined ? '' : [...parts.slice(0, at), other].join('/') }
+  }
+  return { isThere: true, spelled: '' }
+}
+
 export async function checksFor($: EngineInterface, project: Project, lock: Lock): Promise<CheckResult[]> {
   const { docs, ledger, isTrusted } = lock
   const existing = new Set<string>()
+  const spelled = new Map<string, string>()
+  const listed = new Map<string, Promise<string[]>>()
   for (const file of lock.planned) {
-    if (!file.path.includes('*') && (await $.fs.exists(`${project.root}/${file.path}`).catch(() => false))) existing.add(file.path)
+    if (file.path.includes('*')) continue
+    const found = await onDisk($, project.root, file.path, listed)
+    if (found.isThere) existing.add(file.path)
+    if (found.spelled) spelled.set(file.path, found.spelled)
   }
   const { sources, duplicates } = await sourcesFor($, project, docs.name)
   const items = isTrusted ? liveWaivers(ledger, today(await $.clock.now())).map(one => one.item) : []
@@ -198,6 +221,7 @@ export async function checksFor($: EngineInterface, project: Project, lock: Lock
       sources,
       duplicateDecisions: duplicates,
       existing,
+      spelled,
       // Also from a ledger that came from another computer: it only says who made a file.
       ours: new Set([...ledger.approvals, ...ledger.elsewhere].flatMap(one => texts(one.files))),
     },

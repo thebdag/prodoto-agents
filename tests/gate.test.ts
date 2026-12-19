@@ -106,6 +106,20 @@ describe('an approved plan', () => {
     expect(other.reason).toContain('`src/billing.ts` is not in the approved plan')
   })
 
+  // macOS and Windows take `src/Orders.ts` for `src/orders.ts`. Git and the gate do not, so the plan has to match the disk.
+  test('names each file as the disk spells it, on a disk that ignores letter case', async ($, on) => {
+    const plan = CSV_PLAN.replace('`src/export.ts` (new)', '`src/Orders.ts`')
+    const files = { '.prodoto.json': GATED, [PLAN]: plan, 'src/orders.ts': 'export {}\n' }
+    const fake = fakeProject(on, { files, isCaseBlind: true, answer: () => 'Approve' })
+    const refused = await $.command.run(approve('plan csv-export'))
+    expect(refused.text).toContain('the plan has `src/Orders.ts` where the disk has `src/orders.ts`')
+    expect(fake.asked).toHaveLength(0)
+
+    fake.files.set(`${ROOT}/${PLAN}`, plan.replace('src/Orders.ts', 'src/orders.ts'))
+    expect((await $.command.run(approve('plan csv-export'))).text).toContain('Approved by Pat Lee')
+    expect((await $.tool.check(edit('src/orders.ts'))).decision).toBe('allow')
+  })
+
   test('is not given when the person says not yet', async ($, on) => {
     fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Not yet' })
     expect((await $.command.run(approve('plan csv-export'))).text).toBe('Not approved. The code stays locked.')
