@@ -1,9 +1,6 @@
-# Tests stay on the computer they were written on. See "Working on the plugin" in README.md.
-tests/
-
-# Written by Claude Code for the editor
+# Written by Claude Code for the editor when it loads the plugin from this folder
 .claude-plugin/types/
-tsconfig.json
 
+node_modules/
 .DS_Store
 *.log

@@ -13,8 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The Claude Code release whose plugin checker this repository is held to. Raise it by hand.
-  CLAUDE_CODE_VERSION: 2.1.350
+  # The Claude Code release whose plugin checker, test runner and types this repository is held to.
+  # Raise it by hand, together with dev/claude-code.d.ts (see "Working on the plugin" in README.md).
+  CLAUDE_CODE_VERSION: 2.1.353
   # No telemetry, error reports or update checks from Claude Code on the runner.
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
 
@@ -41,21 +42,33 @@ jobs:
       - name: Install Claude Code
         run: npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
 
+      - name: Install TypeScript
+        run: npm ci --no-audit --no-fund
+
       - name: Validate the plugin and the marketplace
         run: |
           claude plugin validate --strict .
           claude plugin validate --strict .claude-plugin/marketplace.json
 
-      # Test files stay on the computer they were written on. See "Working on the plugin" in README.md.
-      - name: Tests stay local
+      - name: Types are those of the pinned Claude Code
         run: |
-          tracked=$(git ls-files -- tests '*.test.*' '*.spec.*')
-          if [ -n "$tracked" ]; then
-            echo "::error::Test files are committed. They stay local: remove them from the commit."
-            echo "$tracked"
-            exit 1
-          fi
-          echo "No test files are committed."
+          stale=0
+          for file in $(git ls-files 'dev/*.d.ts'); do
+            written=$(head -n 1 "$file")
+            if [ "$written" != "// Written by Claude Code $CLAUDE_CODE_VERSION." ]; then
+              echo "::error file=$file::It says \"$written\", but CI runs Claude Code $CLAUDE_CODE_VERSION. Copy the types of that version."
+              stale=1
+            fi
+          done
+          if [ "$stale" = 1 ]; then exit 1; fi
+          echo "The types in dev/ are from Claude Code $CLAUDE_CODE_VERSION."
+
+      - name: Type-check
+        run: npx tsc -p .
+
+      # Runs tests/*.test.ts(x) in Claude Code's own engine, the plugin loaded as in a session.
+      - name: Test
+        run: claude plugin test .
 
       - name: Version matches the changelog
         run: |
