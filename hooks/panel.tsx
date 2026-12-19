@@ -3,6 +3,7 @@
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { FeatureView, Snapshot } from '../types'
+import { sentence } from './text'
 
 // Mid tones that read on a light and on a dark background: a drawing is an
 // image, so it cannot follow the theme the way text does.
@@ -133,6 +134,7 @@ export function draw($: EngineInterface, e: RenderInput<'Pane'>, now: Snapshot) 
   const found = view.reviews.reduce((sum, one) => sum + one.found, 0)
   const fixed = view.reviews.reduce((sum, one) => sum + one.fixed, 0)
   const isOpen = !view.isLocked
+  const reason = sentence(view.lockReason)
   const isBuilding = !['intent', 'prd', 'plan'].includes(view.stage)
   const state = !now.isGated ? 'Gates are off' : isOpen ? 'Code is open' : view.stage === 'done' ? 'Merged' : view.stage === 'ship' ? 'Release approved' : 'Code is locked'
   const lock = (
@@ -140,7 +142,7 @@ export function draw($: EngineInterface, e: RenderInput<'Pane'>, now: Snapshot) 
       <Text weight="bold" size="heading" color={view.stops.length > 0 ? 'warning' : isOpen || view.stage === 'ship' || view.stage === 'done' ? 'success' : 'text'}>
         {view.stops.length > 0 ? 'Work has stopped' : state}
       </Text>
-      <Text dimColor>{isOpen ? 'Only for the files the plan names.' : `${view.lockReason.charAt(0).toUpperCase()}${view.lockReason.slice(1).replace(/\.$/, '')}.`}</Text>
+      <Text dimColor>{isOpen ? 'Only for the files the plan names.' : `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`}</Text>
     </Box>
   )
 
