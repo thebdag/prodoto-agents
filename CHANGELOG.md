@@ -10,7 +10,8 @@
 - More deploy commands are for a person: more `kubectl` changes, and copies to or removals from `s3://` and `gs://` storage and `az storage blob`.
 - A call is refused when the project cannot be found while it is judged. Reading is still allowed.
 - The README says more exactly what is checked, and where, and that a person merges on other code hosts.
-- For contributors: tests for the refusals above and for the stop on an unplanned file, a security policy, a contributing guide, issue forms and a pull request template, and monthly Dependabot updates for npm.
+- Prodoto's one-line description is now "Portable AI SDLC, for individuals and small teams", in the README and where the plugin is listed.
+- For contributors: tests for the refusals above and for the stop on an unplanned file, a security policy, a contributing guide, issue forms and a pull request template, monthly Dependabot updates for npm, and a Windows job in CI.
 
 ## 0.1.2
 

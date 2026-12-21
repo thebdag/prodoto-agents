@@ -1,6 +1,8 @@
 # Prodoto
 
-**A control plane for Claude Code, Anthropic's coding agent. Plan the whole feature, approve it, then build it once.**
+**Portable AI SDLC, for individuals and small teams.**
+
+A control plane for Claude Code, Anthropic's coding agent, that takes a feature through the software development life cycle (SDLC): plan the whole feature, approve it, then build it once.
 
 Rework often starts with something nobody noticed in the plan: a forgotten file, an open decision, a test that passes while the product fails. This plugin looks for those before the build.
 

@@ -1,6 +1,6 @@
 {
   "name": "prodoto",
-  "description": "Prodoto: product work in Claude Code, from an idea to a release.",
+  "description": "Prodoto: portable AI SDLC, for individuals and small teams.",
   "owner": { "name": "Prodoto" },
-  "plugins": [{ "name": "prodoto", "source": "./", "description": "Plan the whole feature before any code is written, with a lock that holds until a person approves." }]
+  "plugins": [{ "name": "prodoto", "source": "./", "description": "Portable AI SDLC, for individuals and small teams. Plan the whole feature before any code is written, with a lock that holds until a person approves." }]
 }
