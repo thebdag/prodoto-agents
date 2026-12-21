@@ -1,0 +1,26 @@
+name: Feature request
+description: Something Prodoto should do that it does not.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out secrets and the names of your projects.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What goes wrong or takes too long today.
+    validations:
+      required: true
+  - type: textarea
+    id: wanted
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: What you do now instead
+    validations:
+      required: false

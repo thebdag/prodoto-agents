@@ -25,9 +25,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    # The steps are written for bash. Windows runners use PowerShell unless told otherwise.
+    defaults:
+      run:
+        shell: bash
     steps:
       # actions/checkout cannot fetch a SHA-256 repository yet (actions/checkout#1843),
       # so fetch the commit this run is for with plain git. The repository is public: no token.

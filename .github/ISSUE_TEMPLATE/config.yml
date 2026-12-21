@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem in private
+    url: https://github.com/thebdag/prodoto-agents/security/advisories/new
+    about: A way around a gate must not be reported in a public issue.

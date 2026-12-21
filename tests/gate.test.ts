@@ -58,6 +58,19 @@ describe('locked code', () => {
   })
 })
 
+describe('when the project cannot be found', () => {
+  test('a write is refused when the project cannot be read', async ($, on) => {
+    let broken = false
+    fakeProject(on, { files: { '.prodoto.json': GATED, 'src/app.ts': '' }, cwdThrows: () => broken })
+    await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
+    broken = true
+    const said = await $.tool.check(edit('src/app.ts'))
+    expect(said.decision).toBe('deny')
+    expect(said.reason).toContain('could not judge')
+    expect((await $.tool.check({ tool: 'Read', input: { file_path: `${ROOT}/src/app.ts` }, isReadOnly: true })).decision).toBe('allow')
+  })
+})
+
 describe('the shell while the code is locked', () => {
   test('a command that reads may run', async ($, on) => {
     fakeProject(on, { files: { '.prodoto.json': GATED, 'src/app.ts': '' } })
@@ -90,6 +103,122 @@ describe('the shell while the code is locked', () => {
     const said = await $.tool.check(shell('git switch main && git merge feature'))
     expect(said.decision).toBe('deny')
     expect(said.reason).toContain('is not the code a person approved for release')
+  })
+})
+
+describe('a heredoc that a shell runs', () => {
+  const heredoc = (inner: string) => `bash -c "$(cat <<'EOF'\n${inner}\nEOF\n)"`
+
+  test('is judged by what is in it', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    for (const inner of ['git push origin HEAD:main', 'npm publish', 'cp /tmp/f.json ~/.claude/plugins/store/prodoto_x.json']) {
+      expect((await $.tool.check(shell(heredoc(inner)))).decision).toBe('deny')
+    }
+  })
+
+  test('a commit message that mentions git push is still allowed', async ($, on) => {
+    const message = `git commit -m "$(cat <<'EOF'\nmention git push\nEOF\n)"`
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    expect((await $.tool.check(shell(message))).decision).toBe('allow')
+    await $.command.run(approve('plan csv-export'))
+    expect((await $.tool.check(shell(message))).decision).toBe('allow')
+  })
+})
+
+describe('programs by their Windows names', () => {
+  test('gh.exe and cmd are judged like gh and the shell', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    expect((await $.tool.check(shell('gh.exe pr merge 5'))).decision).toBe('deny')
+    expect((await $.tool.check(shell('cmd /c "git push origin HEAD:main"'))).decision).toBe('deny')
+  })
+})
+
+describe('a merge on a code host that cannot be checked', () => {
+  test('is for a person, and the refusal does not point to gh', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    const said = await $.tool.check(shell('az repos pr update --id 5 --status completed'))
+    expect(said.decision).toBe('deny')
+    expect(said.reason).toContain('a person merges there')
+    expect(said.reason).not.toContain('gh pr merge')
+  })
+})
+
+describe('merges that Gerrit makes', () => {
+  test('are refused, and a push for review is not', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    expect((await $.tool.check(shell('ssh -p 29418 g.example.com gerrit review --submit 123,1'))).decision).toBe('deny')
+    expect((await $.tool.check(shell('git push origin HEAD:refs/for/main%submit'))).decision).toBe('deny')
+    expect((await $.tool.check(shell('git push origin HEAD:refs/for/main'))).decision).toBe('allow')
+  })
+})
+
+describe('a plain push', () => {
+  test('is refused when a git setting decides where it goes', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve', git: { 'git config --get push.default': 'matching\n' } })
+    await $.command.run(approve('plan csv-export'))
+    for (const command of ['git push origin', 'git push']) {
+      const said = await $.tool.check(shell(command))
+      expect(said.decision).toBe('deny')
+      expect(said.reason).toContain('a git setting decides which branches this push sends')
+    }
+    expect((await $.tool.check(shell('git push origin feature'))).decision).toBe('allow')
+  })
+
+  test('is judged as before when no setting decides', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    expect((await $.tool.check(shell('git push origin'))).decision).toBe('allow')
+  })
+})
+
+describe('a merge through a tool that names no repository', () => {
+  test('counts as a merge in this one', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED } })
+    const said = await $.tool.check({ tool: 'mcp__ccd_pr__set_auto_merge', input: { enabled: true, url: 'https://github.com/o/r/pull/5' } })
+    expect(said.decision).toBe('deny')
+    expect(said.reason).toContain('merge with `gh pr merge`')
+  })
+})
+
+describe('copies into the records folder', () => {
+  test('that would put a protected file in place are refused, and ordinary copies are not', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    for (const command of [
+      'cp /tmp/x/ledger.json docs/aisdlc/csv-export/',
+      'mv /tmp/x/ledger.json docs/aisdlc/csv-export',
+      'cp -t docs/aisdlc/csv-export /tmp/x/ledger.json',
+      'cp /tmp/x/.prodoto.json .',
+      'cp -r /tmp/x/. docs/aisdlc/csv-export/',
+      'rsync -a /tmp/x/ ./',
+    ]) {
+      const said = await $.tool.check(shell(command))
+      expect(said.decision, command).toBe('deny')
+      expect(said.reason, command).toContain('not changed from the shell')
+    }
+    for (const command of ['cp /tmp/x/data.json src/', 'cp -r /tmp/fixtures src/', 'cp docs/aisdlc/csv-export/plan.md /tmp/backup/']) {
+      expect((await $.tool.check(shell(command))).decision, command).toBe('allow')
+    }
+  })
+})
+
+describe('the plugin store', () => {
+  test('is out of reach however its path is spelled or reached', async ($, on) => {
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
+    await $.command.run(approve('plan csv-export'))
+    for (const command of [
+      'cp /tmp/f.json ~/.claude/plugins//store/prodoto_x.json',
+      'cd ~/.claude/plugins && cp /tmp/f.json store/prodoto_x.json',
+      'cd ~/.claude/plugins && cd store && cp /tmp/f.json prodoto_x.json',
+    ]) {
+      const said = await $.tool.check(shell(command))
+      expect(said.decision, command).toBe('deny')
+      expect(said.reason, command).toContain('a person manages the plugin and its approvals')
+    }
   })
 })
 

@@ -32,6 +32,8 @@ export function withoutQuotedText(command: string): string {
   for (let guard = 0; guard < 20; guard++) {
     const start = HEREDOC.exec(text)
     if (!start?.[2]) return text
+    // Only a message for git or gh is taken out. Any other command may run the text, as in `bash -c "$(cat <<'EOF' … EOF)"`.
+    if (!TAKES_MESSAGE.test(text.slice(0, start.index).split(/&&|\|\||[;|\n]/).at(-1) ?? '')) return text
     const body = text.slice(start.index + start[0].length)
     const lines = body.split('\n')
     const end = lines.indexOf(start[2])
@@ -126,6 +128,8 @@ export function parse(command: string): Command {
     const raw = squash(text.slice(from, at))
     const env: string[] = []
     const argv = unwrapped(words, env)
+    // `npm.cmd`, `gh.exe` and `git.exe` are the same programs on Windows.
+    if (argv[0] !== undefined) argv[0] = argv[0].replace(/\.(?:exe|cmd|bat|com)$/i, '')
     if (words.length > 0 || writesTo.length > 0) parts.push({ argv, env, raw, writesTo, loose, then })
     words = []
     writesTo = []
@@ -252,21 +256,24 @@ export function gitArgs(argv: readonly string[]): { sub: string; args: string[];
 }
 
 /** Commands that run a text as a program, so what they do is not in their own words. */
-const RUNS_TEXT = /^(?:(?:ba|z|da|k|fi|c|tc)?sh|eval|source|\.|xargs|parallel|python[\d.]*|node|bun|deno|ruby|perl|php|osascript|pwsh|powershell|awk|find|ssh|script|su|watch|entr|make)$/
+const RUNS_TEXT = /^(?:(?:ba|z|da|k|fi|c|tc)?sh|eval|source|\.|xargs|parallel|python[\d.]*|node|bun|deno|ruby|perl|php|osascript|pwsh|powershell|cmd|awk|find|ssh|script|su|watch|entr|make)$/
 
 export function runsText(argv: readonly string[]): boolean {
   return RUNS_TEXT.test((argv[0] ?? '').split('/').at(-1) ?? '')
 }
 
+const NPM_VERSION = /^(?:npm|pnpm|yarn) version [^ ]/
+
 const PUBLISH: [RegExp, string][] = [
-  [/^(?:npm|pnpm|yarn) version [^ ]/, 'a release tag (`npm version` makes one)'],
+  [NPM_VERSION, 'a release tag (`npm version` makes one)'],
   [/^(?:semantic-release|release-it|standard-version|goreleaser release|cargo release)\b/, 'a release'],
   [/^(?:changeset|lerna|vsce|ovsx|nx release)\s+publish\b|^changeset tag\b|^lerna version\b/, 'publishing a package'],
   [/^(?:gradle|gradlew|gradlew\.bat|mvn|mvnw|sbt)\b.* (?:[\w-]*:)*(?:publish\w*|deploy|release:perform)(?= |$)/, 'publishing a package'],
   [/^(?:docker|podman|buildah)\s+(?:image\s+)?push\b/, 'publishing an image'],
   [/^(?:terraform|tofu|terragrunt)\s+(?:apply|destroy)\b|^pulumi\s+(?:up|destroy)\b/, 'a change to live systems'],
-  [/^kubectl (?:.* )?(?:apply|delete|patch|replace|scale)\b|^helm (?:.* )?(?:install|upgrade|uninstall|rollback)\b|^ansible-playbook\b/, 'a change to live systems'],
+  [/^kubectl (?:.* )?(?:apply|delete|patch|replace|scale|set|create|edit|label|annotate|expose|run|autoscale|drain|cordon|uncordon|taint|rollout (?:restart|undo|pause|resume))\b|^helm (?:.* )?(?:install|upgrade|uninstall|rollback)\b|^ansible-playbook\b/, 'a change to live systems'],
   [/^(?:vercel|vc) (?:.* )?promote\b/, 'a deploy'],
+  [/^aws s3 (?:sync|cp|mv) \S+ (?:.* )?s3:\/\/|^aws s3 (?:rm|rb)\b|^(?:gsutil|gcloud storage) (?:cp|rsync|mv) \S+ (?:.* )?gs:\/\/|^(?:gsutil|gcloud storage) (?:rm|rb)\b|^az storage blob (?:upload|upload-batch|sync|delete|delete-batch)\b/, 'a change to live systems'],
   [/^eas (?:submit|update)\b|^fastlane (?:.* )?(?:release|deploy|deliver|supply|pilot|upload\w*)\b|^xcrun (?:altool|notarytool)\b/, 'a release'],
   [/^np(?= |$)/, 'publishing a package'],
   [/^gh release (?:create|edit|delete|upload)\b/, 'a GitHub release'],
@@ -378,16 +385,26 @@ export function personOnly(command: Command, text: string, deployCommands: reado
     }
     const git = gitArgs(argv)
     if (git) {
-      const isList = git.args.some(arg => /^(?:-l|-n\d*|-v|--(?:list|contains|no-contains|points-at|verify|merged|no-merged|sort|format|column))(?:=|$)/.test(arg))
-      if (git.sub === 'tag' && git.args.length > 0 && !isList) return 'a release tag'
+      // Only these make `git tag` list or verify. With `--sort`, `--format` or `--column` it still makes the tag it is given.
+      const isList = git.args.some(arg => /^(?:-l|-n\d*|-v|--(?:list|contains|no-contains|points-at|verify|merged|no-merged))(?:=|$)/.test(arg))
+      const hasName = git.args.some((arg, at) => !arg.startsWith('-') && !/^(?:-[mFu]|--(?:message|file|local-user|sort|format|cleanup|trailer))$/.test(git.args[at - 1] ?? ''))
+      if (git.sub === 'tag' && hasName && !isList) return 'a release tag'
       if (git.sub === 'push' && git.args.some(arg => /^--(?:tags|follow-tags|mirror|all)$/.test(arg) || /refs\/tags\//.test(arg))) {
         return 'pushing tags or every branch at once'
       }
       if (git.sub === 'push' && /^(?:heroku|dokku|prod(?:uction)?|live)(?:[-_]\w+)?$/i.test(git.args.find(arg => !arg.startsWith('-')) ?? '')) return 'a deploy with `git push`'
       continue
     }
-    if (argv.includes('--no-git-tag-version') || argv.some(word => /^--dry-run(?:=(?:true|client|server))?$/.test(word))) continue
-    for (const [pattern, what] of PUBLISH) if (pattern.test(words)) return what
+    // A dry run changes nothing, unless a later word turns it off again: `--dry-run false`, `--no-dry-run`, `--dry-run=none`.
+    const isDryRun = argv.some(word => /^--dry-run(?:=(?:true|client|server))?$/.test(word)) && !argv.some(word => /^(?:false|none|--no-dry-run|--dry-run=(?!(?:true|client|server)$).*)$/i.test(word))
+    if (isDryRun) continue
+    for (const [pattern, what] of PUBLISH) {
+      // `npm version --no-git-tag-version` makes no tag. The option does nothing for publishing.
+      if (pattern === NPM_VERSION && argv.includes('--no-git-tag-version')) continue
+      if (pattern.test(words)) return what
+    }
+    // `xargs git tag` takes the tag's name from its input.
+    if (/^(?:xargs|parallel)$/.test(words.split(' ')[0] ?? '') && /(?:^| )git(?: | .* )tag(?: |$)/.test(words)) return 'a release tag'
     if (apiRelease(argv)) return 'a release or a tag'
     if (/^gh workflow run\b.*(?:deploy|release|publish|prod)/i.test(words)) return `a deploy (\`${words}\`)`
     const named = namedDeploy(argv)
@@ -469,7 +486,8 @@ export type Merge =
   | { kind: 'pr'; argv: string[]; dir: string; after: string[] }
   | { kind: 'merge'; ref: string; dir: string; on: OnBranch[]; after: string[] }
   | { kind: 'push'; remote: string; specs: string[]; dir: string; on: OnBranch[]; isForced: boolean; after: string[] }
-  | { kind: 'unreadable'; what: string }
+  /** `byPerson` is set where only a person can merge, because the code host is not one that can be checked. */
+  | { kind: 'unreadable'; what: string; byPerson?: true }
 
 const GIT_KNOWN = new Set(
   (
@@ -522,7 +540,27 @@ export function merges(command: Command, text: string): Merge[] {
     if (git && git.sub !== '' && !GIT_KNOWN.has(git.sub)) found.push({ kind: 'unreadable', what: `\`git ${git.sub}\`, which is not a git command I know (an alias?)` })
     const words = plain(argv)
     if (words[0] === 'gh' && words[1] === 'pr' && words[2] === 'merge') found.push({ kind: 'pr', argv, dir, after: [...after] })
-    if (words[0] === 'glab' && words[1] === 'mr' && /^(?:merge|accept)$/.test(words[2] ?? '')) found.push({ kind: 'unreadable', what: '`glab mr merge`' })
+    if (words[0] === 'glab' && words[1] === 'mr' && /^(?:merge|accept)$/.test(words[2] ?? '')) found.push({ kind: 'unreadable', what: '`glab mr merge`', byPerson: true })
+    // Other code hosts: only GitHub pull requests can be compared with the approved release.
+    if (words[0] === 'az' && words[1] === 'repos' && words[2] === 'pr' && /^(?:update|create)$/.test(words[3] ?? '')) {
+      const isCompleting = argv.some(
+        (word, at) =>
+          /^--status=completed$/i.test(word) ||
+          (word === '--status' && /^completed$/i.test(argv[at + 1] ?? '')) ||
+          (/^--auto-complete(?:=|$)/.test(word) && !/^(?:false|off|no|0)$/i.test(word.split('=')[1] ?? argv[at + 1] ?? '')),
+      )
+      if (isCompleting) found.push({ kind: 'unreadable', what: 'a merge on Azure DevOps', byPerson: true })
+    }
+    if (words[0] === 'aws' && words[1] === 'codecommit' && /^merge-/.test(words[2] ?? '')) found.push({ kind: 'unreadable', what: 'a merge on AWS CodeCommit', byPerson: true })
+    // `xargs git` and `parallel git` take git's words from their input, so what git does cannot be read.
+    if (words[0] === 'xargs' || words[0] === 'parallel') {
+      const at = argv.findIndex((word, i) => i > 0 && /^(?:git|gh|glab)(?:\.exe|\.cmd)?$/i.test(word.split('/').at(-1) ?? ''))
+      const isGit = at > 0 && /^git/i.test(argv[at]?.split('/').at(-1) ?? '')
+      const inner = isGit ? gitArgs(['git', ...argv.slice(at + 1)]) : undefined
+      if (at > 0 && (!isGit || inner?.sub === '' || CHANGES_COMMITS.test(inner?.sub ?? '') || inner?.sub === 'tag')) {
+        found.push({ kind: 'unreadable', what: `\`${words[0]}\` running ${isGit ? 'git' : 'gh or glab'} with words from its input` })
+      }
+    }
     if ((words[0] === 'gh' || words[0] === 'glab') && words[1] === 'api' && MERGES_BY_API.test(argv.join(' '))) {
       found.push({ kind: 'unreadable', what: 'a merge or a write through the API' })
     }
@@ -534,7 +572,7 @@ export function merges(command: Command, text: string): Merge[] {
   }
   if (command.isOpaque || command.parts.some(part => runsText(part.argv))) {
     const whole = squash(withoutQuotedText(text))
-    if (found.length === 0 && /\bgh\b[^|;&]*\bpr\b[^|;&]*\bmerge\b|\bgit\b[^|;&]*\s(?:merge|push)(?![\w-])|mergePullRequest/.test(whole)) {
+    if (found.length === 0 && /\bgh\b[^|;&]*\bpr\b[^|;&]*\bmerge\b|\bgit\b[^|;&]*\s(?:merge|push)(?![\w-])|mergePullRequest|\bgerrit\s+review\b[^|;&]*\s(?:--submit|-s)\b/.test(whole)) {
       found.push({ kind: 'unreadable', what: 'a merge or a push inside another command' })
     }
   }

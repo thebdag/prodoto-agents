@@ -25,6 +25,12 @@ export type Options = {
   answer?: (question: string) => string
   /** A disk like macOS's or Windows': `src/Orders.ts` finds `src/orders.ts`, and names keep the spelling they were made with. */
   isCaseBlind?: boolean
+  /** What git prints for a command, by its exact words, such as `git config --get push.default`. Read each time git runs, so a test may change it. */
+  git?: Record<string, string>
+  /** The result of each Bash command that runs. */
+  bash?: (command: string) => { isError: boolean; text: string }
+  /** While this returns true, finding the working folder fails. */
+  cwdThrows?: () => boolean
 }
 
 const ran = (exitCode: number, stdout = ''): ProcessRunResult => ({ exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
@@ -40,33 +46,41 @@ export function fakeProject(on: On, options: Options): Fake {
   const stored = (path: string) => [...files.keys()].find(one => same(one, path)) ?? path
   const isDir = (path: string) => path === '/' || [...files.keys()].some(one => under(one, path))
   const missing = (path: string) => ({ deny: `ENOENT: no such file or directory, '${path}'` })
+  // On Windows the engine hands `/work/src/app.ts` over as `D:\work\src\app.ts`. The files here keep
+  // the first spelling, and the disk answers in the engine's, as a Windows disk does.
+  const kept = (path: string) => (/^[A-Za-z]:/.test(path) ? path.slice(2).replace(/\\/g, '/') : path)
+  const spelledLike = (path: string, asked: string) => (/^[A-Za-z]:/.test(asked) ? `${asked.slice(0, 2)}${path.replace(/\//g, '\\')}` : path)
 
   mock.store(on)
   const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.cwd', () => {
+    if (options.cwdThrows?.()) throw new Error('the working folder cannot be read')
+    return { value: ROOT }
+  })
   on('session.root', () => ({ value: ROOT }))
 
   on('fs.read', (_, e) => {
-    const text = files.get(stored(e.path))
+    const text = files.get(stored(kept(e.path)))
     return text === undefined ? missing(e.path) : { value: text }
   })
   on('fs.write', (_, e) => {
-    files.set(stored(e.path), e.text)
+    files.set(stored(kept(e.path)), e.text)
     return { value: undefined }
   })
-  on('fs.exists', (_, e) => ({ value: files.has(stored(e.path)) || isDir(e.path) }))
+  on('fs.exists', (_, e) => ({ value: files.has(stored(kept(e.path))) || isDir(kept(e.path)) }))
   on('fs.stat', (_, e) => {
-    const path = stored(e.path)
-    if (!files.has(path) && !isDir(e.path)) return missing(e.path)
+    const path = stored(kept(e.path))
+    if (!files.has(path) && !isDir(path)) return missing(e.path)
     const kind = files.has(path) ? 'file' : 'dir'
-    return { value: { kind, size: files.get(path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: path } }
+    return { value: { kind, size: files.get(path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: spelledLike(path, e.path) } }
   })
   on('fs.list', (_, e) => {
+    const dir = kept(e.path)
     const found = new Map<string, FsEntry['kind']>()
     for (const path of files.keys()) {
-      if (!under(path, e.path)) continue
-      const [name = '', ...below] = path.slice(e.path.length + 1).split('/')
+      if (!under(path, dir)) continue
+      const [name = '', ...below] = path.slice(dir.length + 1).split('/')
       found.set(name, below.length > 0 ? 'dir' : 'file')
     }
     return { value: [...found].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: NOW, isLink: false })) }
@@ -75,6 +89,8 @@ export function fakeProject(on: On, options: Options): Fake {
   // The project is not a git repository. Git still knows who the person is, for signing approvals.
   on('process.run', (_, e) => {
     const said = e.argv.join(' ')
+    const printed = options.git?.[said]
+    if (printed !== undefined) return { value: ran(0, printed) }
     if (said === 'git config user.name') return { value: ran(0, 'Pat Lee\n') }
     if (said === 'git config user.email') return { value: ran(0, 'pat@example.com\n') }
     return { value: ran(128) }
@@ -95,6 +111,15 @@ export function fakeProject(on: On, options: Options): Fake {
     const label = options.answer?.(question) ?? e.questions[0]?.options[0]?.label ?? ''
     return { result: { questions: e.questions, answers: { [question]: label } }, text: `"${question}"="${label}"` }
   })
+
+  if (options.bash) {
+    const bash = options.bash
+    on('tool.call', { tool: 'Bash' }, (_, e) => {
+      const done = bash(e.command)
+      if (done.isError) return { isError: true as const, text: done.text, result: { stdout: '', stderr: done.text, interrupted: false } }
+      return { result: { stdout: done.text, stderr: '', interrupted: false }, text: done.text }
+    })
+  }
 
   return { files, asked, clock, toasts }
 }
