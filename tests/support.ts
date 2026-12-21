@@ -25,6 +25,12 @@ export type Options = {
   answer?: (question: string) => string
   /** A disk like macOS's or Windows': `src/Orders.ts` finds `src/orders.ts`, and names keep the spelling they were made with. */
   isCaseBlind?: boolean
+  /** What git prints for a command, by its exact words, such as `git config --get push.default`. Read each time git runs, so a test may change it. */
+  git?: Record<string, string>
+  /** The result of each Bash command that runs. */
+  bash?: (command: string) => { isError: boolean; text: string }
+  /** While this returns true, finding the working folder fails. */
+  cwdThrows?: () => boolean
 }
 
 const ran = (exitCode: number, stdout = ''): ProcessRunResult => ({ exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
@@ -44,7 +50,10 @@ export function fakeProject(on: On, options: Options): Fake {
   mock.store(on)
   const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.cwd', () => {
+    if (options.cwdThrows?.()) throw new Error('the working folder cannot be read')
+    return { value: ROOT }
+  })
   on('session.root', () => ({ value: ROOT }))
 
   on('fs.read', (_, e) => {
@@ -75,6 +84,8 @@ export function fakeProject(on: On, options: Options): Fake {
   // The project is not a git repository. Git still knows who the person is, for signing approvals.
   on('process.run', (_, e) => {
     const said = e.argv.join(' ')
+    const printed = options.git?.[said]
+    if (printed !== undefined) return { value: ran(0, printed) }
     if (said === 'git config user.name') return { value: ran(0, 'Pat Lee\n') }
     if (said === 'git config user.email') return { value: ran(0, 'pat@example.com\n') }
     return { value: ran(128) }
@@ -95,6 +106,15 @@ export function fakeProject(on: On, options: Options): Fake {
     const label = options.answer?.(question) ?? e.questions[0]?.options[0]?.label ?? ''
     return { result: { questions: e.questions, answers: { [question]: label } }, text: `"${question}"="${label}"` }
   })
+
+  if (options.bash) {
+    const bash = options.bash
+    on('tool.call', { tool: 'Bash' }, (_, e) => {
+      const done = bash(e.command)
+      if (done.isError) return { isError: true as const, text: done.text, result: { stdout: '', stderr: done.text, interrupted: false } }
+      return { result: { stdout: done.text, stderr: '', interrupted: false }, text: done.text }
+    })
+  }
 
   return { files, asked, clock, toasts }
 }

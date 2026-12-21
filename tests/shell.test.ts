@@ -45,6 +45,15 @@ describe('texts inside a command', () => {
     expect(parse(text).isOpaque).toBe(false)
   })
 
+  test('a heredoc is taken out only when it is a message for git or gh', () => {
+    const run = `bash -c "$(cat <<'EOF'\ngit push origin HEAD:main\nEOF\n)"`
+    expect(withoutQuotedText(run)).toBe(run)
+    const piped = `echo "$(cat <<'EOF'\ngit push origin HEAD:main\nEOF\n)" | bash`
+    expect(withoutQuotedText(piped)).toBe(piped)
+    expect(withoutQuotedText(`git commit -m "$(cat <<'EOF'\nmention git push\nEOF\n)"`)).toBe('git commit -m "QUOTED_TEXT"')
+    expect(withoutQuotedText(`gh pr create --title t --body "$(cat <<'EOF'\nmention git push\nEOF\n)"`)).toBe('gh pr create --title t --body "QUOTED_TEXT"')
+  })
+
   test('the text of a commit message is taken out, and the command after it is kept', () => {
     const text = "git commit -F - <<'EOF'\nrm -rf src\nEOF\nnpm publish"
     const left = withoutWrittenText(text, false)
@@ -103,12 +112,29 @@ describe('personOnly', () => {
     expect(only('docker push ghcr.io/acme/app:1.2')).toBe('publishing an image')
   })
 
+  test('git tag with --sort, --format or --column still makes a tag', () => {
+    for (const text of ['git tag --sort=refname v9', 'git tag --format=x v8', 'git tag --column v7', 'git tag --sort refname v6']) expect(only(text)).toBe('a release tag')
+    for (const text of ["git tag --sort=-creatordate", 'git tag -n v6', "git tag -l 'v*'", 'git tag --contains HEAD']) expect(only(text)).toBe('')
+  })
+
+  test('a dry run counts only when nothing turns it off', () => {
+    expect(only('npm publish --no-git-tag-version')).not.toBe('')
+    expect(only('npm publish --dry-run false')).not.toBe('')
+    expect(only('npm publish --dry-run --no-dry-run')).not.toBe('')
+    expect(only('kubectl apply -f p.yaml --dry-run=client --dry-run=none')).not.toBe('')
+    expect(only('npm publish --dry-run')).toBe('')
+    expect(only('kubectl apply -f p.yaml --dry-run=client')).toBe('')
+    expect(only('npm version patch --no-git-tag-version')).toBe('')
+  })
+
   test('changes to live systems', () => {
     expect(only('kubectl -n prod apply -f app.yaml')).toBe('a change to live systems')
     expect(only('kubectl get pods')).toBe('')
     expect(only('terraform apply')).toBe('a change to live systems')
     expect(only('terraform plan')).toBe('')
     expect(only('git push heroku main')).toBe('a deploy with `git push`')
+    for (const text of ['kubectl set image deploy/web web=img:2', 'kubectl rollout restart deploy/web', 'aws s3 sync dist s3://prod-site', 'gcloud storage cp dist/app.js gs://site/']) expect(only(text)).not.toBe('')
+    for (const text of ['kubectl rollout status deploy/web', 'kubectl get pods', 'aws s3 cp s3://b/x ./local', 'aws s3 ls']) expect(only(text)).toBe('')
   })
 
   test('scripts named deploy, release or publish, but not test or dev ones', () => {
@@ -127,6 +153,15 @@ describe('personOnly', () => {
     expect(only('cd scripts && ./ship.sh', deploys)).toBe('a deploy (`./scripts/ship.sh`)')
     expect(only('bash scripts/ship.sh', deploys)).toBe('a deploy (`./scripts/ship.sh`)')
     expect(only('./scripts/test.sh', deploys)).toBe('')
+  })
+
+  test('Windows program names and cmd are read', () => {
+    expect(only('npm.cmd publish')).not.toBe('')
+    expect(only('cmd /c npm publish')).not.toBe('')
+  })
+
+  test('a tag made by xargs takes its name from the input', () => {
+    expect(only('echo v1.0.0 | xargs git tag')).toBe('a release tag')
   })
 
   test('also inside a command that runs another one', () => {
@@ -154,6 +189,23 @@ describe('merges', () => {
     expect(merges(parse('git frobnicate'), '')[0]).toMatchObject({ kind: 'unreadable' })
     const text = 'bash -c "git push origin main"'
     expect(merges(parse(text), text)).toEqual([{ kind: 'unreadable', what: 'a merge or a push inside another command' }])
+  })
+
+  test('gh.exe is gh', () => {
+    expect(merges(parse('gh.exe pr merge 5'), '')[0]).toMatchObject({ kind: 'pr' })
+  })
+
+  test('merges on other code hosts are unreadable', () => {
+    for (const text of ['az repos pr update --id 5 --status completed', 'az repos pr update --id 5 --status=completed', 'az repos pr create --auto-complete true --title t', 'aws codecommit merge-pull-request-by-squash --pull-request-id 5 --repository-name shop', 'aws codecommit merge-branches-by-fast-forward --source-commit-specifier f --destination-commit-specifier main --repository-name shop']) {
+      expect(merges(parse(text), text).some(one => one.kind === 'unreadable')).toBe(true)
+    }
+    expect(merges(parse('az repos pr create --auto-complete false --title t'), '')).toEqual([])
+  })
+
+  test('git run by xargs takes its words from its input, so it is unreadable', () => {
+    const text = "printf '%s\\n' push origin HEAD:main | xargs git"
+    expect(merges(parse(text), text).some(one => one.kind === 'unreadable')).toBe(true)
+    expect(merges(parse('git ls-files -m | xargs git add'), '').some(one => one.kind === 'unreadable')).toBe(false)
   })
 
   test('a command that only reads brings nothing in', () => {
