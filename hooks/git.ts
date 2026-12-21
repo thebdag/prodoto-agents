@@ -44,6 +44,12 @@ export async function pushTarget($: EngineInterface, root: string): Promise<stri
   return full.includes('/') ? full.slice(full.indexOf('/') + 1) : ''
 }
 
+/** Whether a setting makes a plain `git push` send more than the branch it is on: `push.default` matching, or push or mirror settings of a remote. */
+export async function pushIsSteered($: EngineInterface, root: string): Promise<boolean> {
+  if ((await git($, root, ['config', '--get', 'push.default']))?.trim().toLowerCase() === 'matching') return true
+  return (await git($, root, ['config', '--get-regexp', '^remote\\..*\\.(?:push|mirror)$'])) !== undefined
+}
+
 export async function isTag($: EngineInterface, root: string, name: string): Promise<boolean> {
   return (await git($, root, ['rev-parse', '-q', '--verify', `refs/tags/${name}`])) !== undefined
 }

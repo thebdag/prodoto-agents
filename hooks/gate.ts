@@ -3,7 +3,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { checkCommands, readLocks, type Lock } from './feature'
-import { changedFiles, currentBranch, defaultBranch, fetchCommit, hasTracked, isApprovedCode, isTag, mainRefs, pullRequest, pushTarget, remoteUrls, resolveRef } from './git'
+import { changedFiles, currentBranch, defaultBranch, fetchCommit, hasTracked, isApprovedCode, isTag, mainRefs, pullRequest, pushIsSteered, pushTarget, remoteUrls, resolveRef } from './git'
 import { isPlanned } from './plan'
 import { CONFIG, findProject, gatedRoots, LEARNINGS, LEDGER, parentOf, realPath, releasedCode, resolvePath, within, type Project } from './project'
 import { cleanUpTargets, gitArgs, lockedRefusal, merges, parse, personOnly, plainWrites, runsText, withoutQuotedText, writesAnyway, withoutWrittenText, type Command, type Merge, type OnBranch, type Part } from './shell'
@@ -51,6 +51,8 @@ export async function judge($: EngineInterface, call: Call): Promise<string> {
   const owner = input['owner'] ?? input['namespace']
   const repo = input['repo'] ?? input['repository'] ?? input['project_id']
   if (typeof repo === 'string') return judgeRemote($, call.tool, typeof owner === 'string' ? `${owner}/${repo}` : repo)
+  // A merge or a release that names no repository, such as one by a pull request's link, may be this one.
+  if (REMOTE_WRITES.test(call.tool)) return judgeRemote($, call.tool, undefined)
   if (!WRITES.test(call.tool.split('__').slice(2).join('__'))) return ''
   for (const [key, path] of pathsIn(input)) {
     const full = resolvePath(cwd, path)
@@ -175,6 +177,23 @@ function touched(part: Part): string[] {
   return out
 }
 
+const COPIES = /^(?:cp|mv|ln|install|rsync|scp)$/
+
+/** Where a copy puts its files, and whether it copies whole folders. Undefined for any other command. */
+function copyOf(part: Part): { target: string; sources: string[]; isFolder: boolean } | undefined {
+  const name = (part.argv[0] ?? '').split('/').at(-1) ?? ''
+  if (!COPIES.test(name)) return undefined
+  const args = part.argv.slice(1)
+  const named = args.filter(word => !word.startsWith('-'))
+  const at = args.indexOf('-t')
+  const option = args.find(word => word.startsWith('--target-directory='))?.slice('--target-directory='.length) ?? (at >= 0 ? args[at + 1] : undefined)
+  const target = option ?? named.at(-1) ?? ''
+  // With the target named by an option it is not among the sources. Otherwise it is the last word.
+  const sources = option === undefined ? named.slice(0, -1) : named.filter((_, index) => index !== named.indexOf(target))
+  const isFolder = name === 'rsync' || args.some(word => /^-\w*[rRa]|^--(?:recursive|archive)$/.test(word)) || sources.some(word => /[/\\][.*]?$|[*?[]/.test(word))
+  return { target, sources, isFolder }
+}
+
 /** The gated project a command would change: the session's, or one it goes to or writes to. */
 async function shellProject($: EngineInterface, cwd: string, command: Command): Promise<Project | undefined> {
   const session = await sessionProject($)
@@ -257,14 +276,29 @@ async function judgeShell($: EngineInterface, cwd: string, typed: string, agent:
   const command = parse(text)
   const whole = withoutQuotedText(text)
 
-  if (/plugins[/\\]store\b/i.test(whole) || (/\bclaude\b/.test(whole) && /\bplugins?\b/.test(whole) && /prodoto/i.test(whole) && /\b(?:disable|uninstall|remove|rm)\b/.test(whole))) {
+  if (/plugins[/\\]+store\b/i.test(whole) || (/\bclaude\b/.test(whole) && /\bplugins?\b/.test(whole) && /prodoto/i.test(whole) && /\b(?:disable|uninstall|remove|rm)\b/.test(whole))) {
     return `Prodoto: a person manages the plugin and its approvals. ${NOT_AROUND}`
   }
   let dir = ''
   for (const part of command.parts) {
     if (part.argv[0] === 'cd' || part.argv[0] === 'pushd') dir = resolvePath(resolvePath(cwd, dir), await spelledOut($, cwd, part.argv[1] ?? ''))
     const isReader = /^(?:cat|head|tail|jq|grep|rg|wc|ls|diff|test|gh|echo|printf|\[)$/.test(part.argv[0] ?? '') || /^(?:add|commit|diff|log|show|status|blame|stash)$/.test(gitArgs(part.argv)?.sub ?? '')
-    const words = isReader ? part.writesTo : [...part.argv, ...part.writesTo]
+    // `cp a/ledger.json records/feature/` writes records/feature/ledger.json, so the words are the files as they land.
+    const copy = copyOf(part)
+    const landing = copy ? copy.sources.map(source => `${copy.target.replace(/[/\\]+$/, '') || copy.target}/${source.replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) ?? ''}`) : []
+    const words = [...(isReader ? part.writesTo : [...part.argv, ...part.writesTo]), ...landing]
+    // The plugin's store, however the path is spelled or reached with cd.
+    for (const word of [dir, ...part.argv, ...part.writesTo, ...landing]) {
+      if (/[/\\]plugins[/\\]store[/\\][^/\\]*prodoto/i.test(resolvePath(resolvePath(cwd, dir), await spelledOut($, cwd, word)))) return `Prodoto: a person manages the plugin and its approvals. ${NOT_AROUND}`
+    }
+    // A whole folder copied in may hold any file, the ledger and the settings among them.
+    if (copy?.isFolder && copy.target !== '') {
+      const rel = within(project.root, resolvePath(resolvePath(cwd, dir), await spelledOut($, cwd, copy.target)))?.toLowerCase()
+      const records = project.config.recordsDir.toLowerCase()
+      if (rel !== undefined && (rel === '' || `${records}/`.startsWith(`${rel}/`) || rel.startsWith(`${records}/`))) {
+        return `Prodoto: a folder copied into \`${copy.target}\` may hold ${LEDGER}, ${LEARNINGS} or ${CONFIG}, which are not changed from the shell. Copy the files by name. ${NOT_AROUND}`
+      }
+    }
     const isPattern = /^(?:rm|mv|unlink|shred)$/.test(part.argv[0] ?? '') && part.argv.some(word => part.loose.includes(word) && /(?:^|\/)\.[^/]*[*?[{][^/]*$/.test(word))
     if (isPattern) return `Prodoto: a pattern such as \`.*\` may take ${CONFIG} with it. Name the files.`
     if (namesProtected(project, cwd, dir, words, command.isOpaque || runsText(part.argv))) {
@@ -322,6 +356,7 @@ async function branchesAt($: EngineInterface, dir: string, on: readonly OnBranch
 }
 
 async function judgeMerge($: EngineInterface, project: Project, cwd: string, merge: Merge): Promise<string> {
+  if (merge.kind === 'unreadable' && merge.byPerson) return `Prodoto: ${merge.what} cannot be checked against the approved release, so a person merges there. Give them the exact command.`
   if (merge.kind === 'unreadable') return `Prodoto: ${merge.what} cannot be checked against the approved release. Use a plain \`gh pr merge\` or \`git push\`.`
   const alone = (what: string) =>
     `Prodoto: run ${what} on its own. After \`git ${merge.after.at(-1)}\` on the same line, it cannot be told beforehand which code would go to the default branch.`
@@ -374,8 +409,12 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     const [from = '', to] = spec.replace(/^\+/, '').split(':')
     const isHere = from === 'HEAD' || from === '@' || spec === ''
     let targets = to !== undefined ? [to] : isHere ? names : [from]
+    if (spec === '' && dir !== undefined && (await pushIsSteered($, dir))) {
+      return 'Prodoto: a git setting decides which branches this push sends. Write out the remote and the branch, as in `git push origin my-branch`.'
+    }
     if (spec === '' && merge.on.length === 1 && dir !== undefined) targets = [(await pushTarget($, dir)) || branch]
-    targets = targets.map(one => one.replace(/^refs\/heads\//, ''))
+    // Gerrit merges `refs/for/main%submit` into main at once.
+    targets = targets.map(one => one.replace(/^refs\/heads\//, '').replace(/^refs\/for\/([^%]+)%(?:[^%]*,)?submit(?:[,=].*)?$/, '$1'))
     const isTagged = targets.some(one => one.startsWith('refs/tags/')) || (to === undefined && !isHere && from !== branch && dir !== undefined && (await isTag($, dir, from)))
     if (isTagged) {
       return 'Prodoto: pushing a release tag is for a person. Give them the exact command.'
@@ -399,10 +438,10 @@ async function isThisRepo($: EngineInterface, project: Project, name: string): P
   return urls.includes(wanted)
 }
 
-async function judgeRemote($: EngineInterface, tool: string, repo: string): Promise<string> {
+async function judgeRemote($: EngineInterface, tool: string, repo: string | undefined): Promise<string> {
   if (!REMOTE_WRITES.test(tool)) return ''
   const project = await sessionProject($)
-  if (!project?.config.gates || !(await isThisRepo($, project, repo))) return ''
+  if (!project?.config.gates || (repo !== undefined && !(await isThisRepo($, project, repo)))) return ''
   return /merge/i.test(tool)
     ? 'Prodoto: merge with `gh pr merge` in the shell, so the code can be compared with the release a person approved.'
     : 'Prodoto: change files in the working copy, not through the code host. A release or a tag is for a person.'

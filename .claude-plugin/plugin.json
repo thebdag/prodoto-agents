@@ -1,7 +1,7 @@
 {
   "name": "prodoto",
   "displayName": "Prodoto",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Plan the whole feature before any code is written. Prodoto takes an idea through PRD, plan, build, review and release, and keeps the code locked until seven readiness checks pass and a person approves the plan.",
   "author": { "name": "Prodoto" },
   "homepage": "https://github.com/thebdag/prodoto-agents",

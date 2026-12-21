@@ -5,3 +5,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # Keeps TypeScript, which only people who work on the plugin use, up to date.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly

@@ -98,8 +98,9 @@ export const register: Register = on => {
     return reason === '' ? next(e) : { decision: 'deny', reason }
   }).catch(async ($, e, next) => {
     // Something broke while judging. In a project with gates that means no; elsewhere the lock has no say.
-    const project = await sessionProject($)
-    if (!project?.config.gates || e.isReadOnly === true) return next(e)
+    // When even the project cannot be found, it means no too: a handler that throws is skipped, which would let the call run.
+    const project = await sessionProject($).catch(() => 'unknown' as const)
+    if (e.isReadOnly === true || (project !== 'unknown' && !project?.config.gates)) return next(e)
     return { decision: 'deny', reason: 'Prodoto could not judge this call, so it was refused. Tell the person, and say what you were trying to run.' }
   })
 

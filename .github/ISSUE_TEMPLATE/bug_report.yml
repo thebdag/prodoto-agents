@@ -1,0 +1,55 @@
+name: Bug report
+description: Something Prodoto did, or refused, that it should not have.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out secrets and the names of your projects. A way around a gate is a security problem: report it in private, as [SECURITY.md](https://github.com/thebdag/prodoto-agents/blob/main/SECURITY.md) says.
+  - type: input
+    id: prodoto
+    attributes:
+      label: Prodoto version
+      description: In `.claude-plugin/plugin.json`, or the top of CHANGELOG.md.
+    validations:
+      required: true
+  - type: input
+    id: claude-code
+    attributes:
+      label: Claude Code version
+      description: Run `claude --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Ubuntu 24.04, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: git
+    attributes:
+      label: Git version
+      description: Run `git --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command, edit or step
+      description: The exact text, if it was a shell command.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true

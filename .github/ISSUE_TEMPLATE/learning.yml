@@ -1,0 +1,41 @@
+name: Learning
+description: A miss that a check, gate or stop should answer. It follows the entries in the decision record.
+labels: [learning]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These are the five lines of each entry in [docs/adr/0001-why-the-checks-exist.md](https://github.com/thebdag/prodoto-agents/blob/main/docs/adr/0001-why-the-checks-exist.md). A maintainer adds it there if they agree. Please leave out project names.
+  - type: input
+    id: title
+    attributes:
+      label: Title
+      description: One short line.
+    validations:
+      required: true
+  - type: textarea
+    id: missed
+    attributes:
+      label: What was missed
+    validations:
+      required: true
+  - type: input
+    id: step
+    attributes:
+      label: Step that should have caught it
+      description: A readiness check, the lock, a stop, or a stage such as Verify.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+    validations:
+      required: true
+  - type: textarea
+    id: apply
+    attributes:
+      label: How to apply
+      description: What the plugin or a plan should do about it.
+    validations:
+      required: true
