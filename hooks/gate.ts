@@ -2,11 +2,12 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import { checkCommands, readLocks, type Lock } from './feature'
+import { approvedCode, checkCommands, readLocks, type Lock } from './feature'
 import { changedFiles, currentBranch, defaultBranch, fetchCommit, hasTracked, isApprovedCode, isTag, mainRefs, pullRequest, pushIsSteered, pushTarget, remoteUrls, resolveRef } from './git'
 import { isPlanned } from './plan'
-import { CONFIG, findProject, gatedRoots, LEARNINGS, LEDGER, parentOf, realPath, releasedCode, resolvePath, within, type Project } from './project'
-import { cleanUpTargets, gitArgs, lockedRefusal, merges, parse, personOnly, plainWrites, runsText, withoutQuotedText, writesAnyway, withoutWrittenText, type Command, type Merge, type OnBranch, type Part } from './shell'
+import { CONFIG, findProject, gatedRoots, LEARNINGS, LEDGER, parentOf, readConfig, readText, realPath, resolvePath, within, type Project } from './project'
+import { cleanUpTargets, gitArgs, lockedRefusal, merges, parse, personOnly, plainWrites, runsText, signsOrKeys, withoutQuotedText, writesAnyway, withoutWrittenText, type Command, type Merge, type OnBranch, type Part } from './shell'
+import { keyPrint, LINE, NAMESPACE, SCRATCH } from './sign'
 import { sentence } from './text'
 
 export type Call = { tool: string; input: unknown; isReadOnly: boolean; agent: string }
@@ -21,6 +22,13 @@ const PROTECTED = new RegExp(`(?:${[LEDGER, LEARNINGS, CONFIG].map(one => one.re
 
 const NOT_AROUND = 'Tell the person instead of looking for another way.'
 
+// Signing is a person's part. Claude does not make a signature, write a file one is made or checked with, or
+// put a program in the place of the one that checks.
+const SIGNING = 'Prodoto: a person signs an approval with their own key: they type /prodoto:approve or /prodoto:waive, and the plugin has the key sign.'
+const SIGN_MARKS = [NAMESPACE, `${LINE} `, SCRATCH]
+const MAY_SIGN = new RegExp(`ssh-keygen|-[a-z]*Y["',\\s]*sign|${SIGN_MARKS.join('|')}`, 'i')
+const SIGN_FILE = new RegExp(`(?:^|[/\\\\])(?:ssh-keygen(?:\\.(?:exe|cmd|bat|com|ps1|sh))?|[^/\\\\]*${SCRATCH}[^/\\\\]*)$`, 'i')
+
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 }
@@ -34,10 +42,20 @@ export async function sessionProject($: EngineInterface): Promise<Project | unde
   return (root === cwd ? undefined : await findProject($, root)) ?? here
 }
 
+/**
+ * Whether a call the engine names read-only needs no look at all. A command that only prints can still make a
+ * signature, so one that may sign is always looked at.
+ */
+export function isPlainRead(call: Pick<Call, 'input' | 'isReadOnly'>): boolean {
+  const said = record(call.input)['command']
+  return call.isReadOnly && !(typeof said === 'string' && said !== '' && (writesAnyway(said) || MAY_SIGN.test(said)))
+}
+
 /** Why this call may not run, or '' when it may. */
 export async function judge($: EngineInterface, call: Call): Promise<string> {
   const input = record(call.input)
-  if (call.isReadOnly && !(typeof input['command'] === 'string' && writesAnyway(input['command']))) return ''
+  const said = typeof input['command'] === 'string' ? input['command'] : ''
+  if (isPlainRead(call)) return ''
   const cwd = await realPath($, await $.session.cwd())
 
   if (FILE_TOOLS.test(call.tool)) {
@@ -45,7 +63,8 @@ export async function judge($: EngineInterface, call: Call): Promise<string> {
     return typeof path === 'string' ? judgeFile($, cwd, path, input) : ''
   }
   const command = input['command'] ?? input['cmd']
-  if (typeof command === 'string' && command.trim() !== '') return judgeShell($, cwd, command, call.agent)
+  // A read-only command is here only because it may sign. The lock has no say on what it reads.
+  if (typeof command === 'string' && command.trim() !== '') return judgeShell($, cwd, command, call.agent, call.isReadOnly && !writesAnyway(said))
 
   if (!call.tool.startsWith('mcp__')) return ''
   const owner = input['owner'] ?? input['namespace']
@@ -85,8 +104,9 @@ async function judgeFile($: EngineInterface, cwd: string, path: string, input: R
   const real = await realPath($, resolvePath(cwd, path))
   const session = await sessionProject($)
   const typed = Object.values(input).filter((one): one is string => typeof one === 'string').join('\n')
-  if (/[/\\]plugins[/\\]store[/\\][^/\\]*prodoto/i.test(real)) return 'Prodoto: this file holds the approvals this computer knows of. Only the plugin writes it.'
+  if (/[/\\]plugins[/\\]store[/\\][^/\\]*prodoto/i.test(real)) return "Prodoto: this file is the plugin's own memory on this computer. Only the plugin writes it."
   if (session?.config.gates) {
+    if (SIGN_FILE.test(real)) return `${SIGNING} Claude does not write a file that signs or checks one. ${NOT_AROUND}`
     if (/[/\\]\.claude[/\\]settings[^/\\]*\.json$/.test(real) && /prodoto/i.test(typed)) {
       return `Prodoto: a person turns the plugin on or off, with /plugin. ${NOT_AROUND}`
     }
@@ -100,8 +120,10 @@ async function judgeFile($: EngineInterface, cwd: string, path: string, input: R
   const rel = within(project.root, real)
   if (rel === undefined) return ''
 
-  if (rel.toLowerCase() === CONFIG) {
-    const isAllowed = await ask($, `Claude wants to change ${CONFIG}, the settings of the Prodoto gates. New text: ${typed.replace(real, '').trim().slice(0, 400)}`)
+  // A settings file in a folder below counts for that folder, with gates and approvers of its own. So it is asked about too.
+  if ((rel.split('/').at(-1) ?? '').toLowerCase() === CONFIG) {
+    const what = rel.toLowerCase() === CONFIG ? `${CONFIG}, the settings of the Prodoto gates` : `\`${rel}\`, settings of its own for that folder. Its gates and its approvers would count for every file below it`
+    const isAllowed = await ask($, `Claude wants to change ${what}. ${await settingsChange($, real, input)} New text: ${typed.replace(real, '').trim().slice(0, 400)}`)
     return isAllowed ? '' : `Prodoto: a person has to agree to a change of ${CONFIG}, and nobody did.`
   }
   const records = `${project.config.recordsDir}/`
@@ -123,6 +145,38 @@ async function judgeFile($: EngineInterface, cwd: string, path: string, input: R
     )
   }
   return lockedText(project, locks)
+}
+
+/** What a change of the settings does to who can approve, in words for the person who is asked. */
+async function settingsChange($: EngineInterface, path: string, input: Record<string, unknown>): Promise<string> {
+  const before = (await readText($, path)) ?? '{"gates": true}'
+  let after: string | undefined = before
+  if (typeof input['content'] === 'string') after = input['content']
+  else {
+    for (const edit of Array.isArray(input['edits']) ? input['edits'].map(record) : [input]) {
+      const [from, to] = [edit['old_string'], edit['new_string']]
+      if (after === undefined || typeof from !== 'string' || typeof to !== 'string' || from === '' || !after.includes(from)) {
+        after = undefined
+        break
+      }
+      after = edit['replace_all'] === true ? after.split(from).join(to) : after.replace(from, () => to)
+    }
+  }
+  if (after === undefined) return 'What this does to the list of approvers could not be worked out, so read the new text with care.'
+  const [old, next] = [readConfig(before).config, readConfig(after).config]
+  const notes: string[] = []
+  let isWider = false
+  for (const one of next.approvers) {
+    const was = old.approvers.find(other => other.name === one.name)
+    if (was?.key === one.key) continue
+    isWider = true
+    notes.push(`${was ? `gives ${one.name} another key` : `adds ${one.name} as an approver`} (key ${await keyPrint(one.key)})`)
+  }
+  for (const one of old.approvers) if (!next.approvers.some(other => other.name === one.name)) notes.push(`removes ${one.name} as an approver`)
+  if (old.gates && !next.gates) notes.push('turns the gates off')
+  if (old.project !== next.project && old.project !== '') notes.push(`renames the project from "${old.project}" to "${next.project}", so no approval given so far counts any more`)
+  if (notes.length === 0) return 'This does not change who can approve.'
+  return `This ${notes.join(', and ')}.${isWider ? ' Whoever holds that key can approve plans and releases.' : ''}`
 }
 
 /** Says that the code is locked, why, and the one thing to do next. */
@@ -235,7 +289,8 @@ function namesProtected(project: Project, cwd: string, dir: string, words: reado
     if (!PROTECTED.test(word)) return false
     if (isOpaque || /[$`~*\s=]/.test(word)) return true
     const rel = within(project.root, resolvePath(resolvePath(cwd, dir), word))?.toLowerCase()
-    return rel === undefined ? /[$`~]/.test(dir) : rel === CONFIG || rel.startsWith(`${project.config.recordsDir.toLowerCase()}/`)
+    // A settings file in a folder below would count for that folder, so it is protected like the project's own.
+    return rel === undefined ? /[$`~]/.test(dir) : rel === CONFIG || rel.endsWith(`/${CONFIG}`) || rel.startsWith(`${project.config.recordsDir.toLowerCase()}/`)
   })
 }
 
@@ -266,11 +321,15 @@ async function judgeCleanUp($: EngineInterface, project: Project, cwd: string, c
   return isFine ? '' : `Prodoto: nothing was put back, because a person has to agree to it: the change may be theirs. ${NOT_AROUND}`
 }
 
-async function judgeShell($: EngineInterface, cwd: string, typed: string, agent: string): Promise<string> {
+async function judgeShell($: EngineInterface, cwd: string, typed: string, agent: string, isRead = false): Promise<string> {
   const message = withoutWrittenText(typed, false)
   const bare = withoutWrittenText(typed, true)
   const project = await shellProject($, cwd, parse(bare))
   if (!project) return ''
+  if (isRead) {
+    const signs = signsOrKeys(parse(message), typed, SIGN_MARKS)
+    return signs ? `${SIGNING} So ${signs} is not for Claude. ${NOT_AROUND}` : ''
+  }
   const isRecords = await writesOnlyRecords($, project, cwd, parse(bare))
   const text = isRecords ? bare : message
   const command = parse(text)
@@ -291,6 +350,8 @@ async function judgeShell($: EngineInterface, cwd: string, typed: string, agent:
     for (const word of [dir, ...part.argv, ...part.writesTo, ...landing]) {
       if (/[/\\]plugins[/\\]store[/\\][^/\\]*prodoto/i.test(resolvePath(resolvePath(cwd, dir), await spelledOut($, cwd, word)))) return `Prodoto: a person manages the plugin and its approvals. ${NOT_AROUND}`
     }
+    // A program named `ssh-keygen` that Claude wrote could say yes to any signature.
+    if ([...touched(part), ...landing].some(word => SIGN_FILE.test(word))) return `${SIGNING} Claude does not write a file that signs or checks one. ${NOT_AROUND}`
     // A whole folder copied in may hold any file, the ledger and the settings among them.
     if (copy?.isFolder && copy.target !== '') {
       const rel = within(project.root, resolvePath(resolvePath(cwd, dir), await spelledOut($, cwd, copy.target)))?.toLowerCase()
@@ -305,6 +366,9 @@ async function judgeShell($: EngineInterface, cwd: string, typed: string, agent:
       return `Prodoto: ${LEDGER}, ${LEARNINGS} and ${CONFIG} are not changed from the shell. ${NOT_AROUND}`
     }
   }
+
+  const signs = signsOrKeys(command, typed, SIGN_MARKS)
+  if (signs) return `${SIGNING} So ${signs} is not for Claude. ${NOT_AROUND}`
 
   const mine = personOnly(command, text, project.config.deployCommands, project.root)
   if (mine) return `Prodoto: ${mine} is for a person. Give them the exact command to run in their own terminal, and say what it does.`
@@ -362,7 +426,8 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     `Prodoto: run ${what} on its own. After \`git ${merge.after.at(-1)}\` on the same line, it cannot be told beforehand which code would go to the default branch.`
   const dir = await folderOf($, cwd, merge.dir)
   const noFolder = 'Prodoto: it cannot be told which folder this runs in. Write the folder out, or run the command from the project folder.'
-  const approved = await releasedCode($)
+  // The releases an approver signed: in the ledgers here, and in those the commit itself brings.
+  const approved = (where: Project, commit: string) => approvedCode($, where, commit)
 
   if (merge.kind === 'pr') {
     if (merge.argv.includes('--auto')) return 'Prodoto: `--auto` merges later, whatever is on the branch by then. Wait for the checks, then merge with a plain `gh pr merge`.'
@@ -376,7 +441,7 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     const pr = await pullRequest($, dir, merge.argv)
     if (!pr) return 'Prodoto: the pull request could not be read with `gh pr view`, so it cannot be compared with the approved release. Check that `gh` is installed, signed in and on the PATH Claude Code started with.'
     if (!(await fetchCommit($, dir, pr.head))) return `Prodoto: commit ${pr.head.slice(0, 9)} of the pull request is not in this copy. Run \`git fetch\` and try again.`
-    if (await isApprovedCode($, project, dir, mainRefs(await defaultBranch($, project), true), pr.head, approved)) return ''
+    if (await isApprovedCode($, project, dir, mainRefs(await defaultBranch($, project), true), pr.head, await approved(project, pr.head))) return ''
     return `Prodoto: the code in pull request ${pr.number} is not the code a person approved for release. ${ASK_RELEASE}`
   }
 
@@ -392,7 +457,7 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     if (dir === undefined) return noFolder
     if (/[$`*]/.test(merge.ref)) return 'Prodoto: write the branch name out, so it can be checked against the approved release.'
     const commit = await resolveRef($, dir, merge.ref)
-    if (await isApprovedCode($, there, dir, mainRefs(main, false), commit, approved)) {
+    if (await isApprovedCode($, there, dir, mainRefs(main, false), commit, await approved(there, commit))) {
       // A commit or a fetch before it may give the branch other code than was just looked at.
       const isMoving = merge.after.some(sub => /^(?:commit|cherry-pick|revert|am)$/.test(sub)) || (merge.after.some(sub => /^(?:fetch|pull)$/.test(sub)) && (await resolveRef($, dir, `refs/heads/${merge.ref}`)) === '')
       const isMain = /^(?:HEAD|@)(?:[~^]\d*)*$/.test(merge.ref) || merge.ref.replace(/^[^/]+\//, '') === main
@@ -426,7 +491,7 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     if (merge.isForced || spec.startsWith('+')) return `Prodoto: a forced push to ${main} can throw away commits of others. It is for a person.`
     if (merge.after.some(sub => sub !== 'fetch' && sub !== 'push')) return alone('`git push`')
     const commit = await resolveRef($, dir, isHere ? 'HEAD' : from)
-    if (await isApprovedCode($, there, dir, mainRefs(main, true), commit, approved)) continue
+    if (await isApprovedCode($, there, dir, mainRefs(main, true), commit, await approved(there, commit))) continue
     return `Prodoto: this push would bring code to ${main} that a person has not approved for release. ${ASK_RELEASE}`
   }
   return ''

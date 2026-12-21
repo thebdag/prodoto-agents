@@ -88,6 +88,8 @@ function unwrapped(argv: string[], env: string[]): string[] {
       continue
     }
     if (!WRAPPERS.has(head)) return words
+    // `command -v name` only says where a program is. It does not run it.
+    if (head === 'command' && /^-[pvV]*[vV][pvV]*$/.test(words[1] ?? '')) return words
     words = words.slice(1)
     while ((words[0] ?? '').startsWith('-')) words = words.slice(head === 'sudo' && /^-[ughpCTRrt]$/.test(words[0] ?? '') ? 2 : 1)
     if (head === 'timeout' || (head === 'nice' && /^\d+$/.test(words[0] ?? ''))) words = words.slice(1)
@@ -419,6 +421,104 @@ export function personOnly(command: Command, text: string, deployCommands: reado
   return ''
 }
 
+// ---------------------------------------------------------------- signing
+
+// Programs that only read or pass text on. With a text only a signing command holds, they still sign nothing.
+const READS_ONLY = /^(?:cat|head|tail|grep|rg|wc|ls|diff|less|more|file|stat|cd|pwd|sort|uniq|cut|tr|jq|echo|printf|true|test|\[|command|which)$/
+const READS_GIT = /^(?:diff|log|show|status|blame|grep|ls-files)$/
+// Where the text is a message for people: a commit, a tag, a pull request, an issue.
+const WRITES_GIT_MESSAGE = /^(?:commit|tag|notes)$/
+const WRITES_HOST_MESSAGE = /^(?:pr|issue|release) (?:create|edit|comment|review)$/
+const CHECKS = /^(?:verify|check-novalidate|find-principals|match-principals)$/
+const MAKES_KEYS = /^-(?:t|A|p|c|K|N)$/
+// The options of `ssh-keygen` that take a value, from its own list.
+const KEYGEN_VALUED = 'CDEFIMNOPRVYZabfmnrstwz'
+
+/**
+ * The options an `ssh-keygen` command sets, read as `ssh-keygen` reads them: `-tecdsa` is `-t ecdsa`, `-qY sign`
+ * is `-q -Y sign`, and the first word that is no option ends them. `does` is what follows `-Y`.
+ */
+export function keygenOptions(argv: readonly string[]): { set: Set<string>; does: string } {
+  const set = new Set<string>()
+  let does = ''
+  for (let at = 1; at < argv.length; at++) {
+    const word = argv[at] ?? ''
+    if (!/^-[A-Za-z]/.test(word)) break
+    for (let place = 1; place < word.length; place++) {
+      const letter = word[place] ?? ''
+      set.add(letter)
+      if (!KEYGEN_VALUED.includes(letter)) continue
+      const value = word.slice(place + 1) || (argv[++at] ?? '')
+      if (letter === 'Y') does = value.toLowerCase()
+      break
+    }
+  }
+  return { set, does }
+}
+
+/** Whether `argv` is `ssh-keygen` only showing a key's fingerprint, or `ssh-add` only listing keys. Setup needs both. */
+function showsKeys(argv: readonly string[]): boolean {
+  const name = ((argv[0] ?? '').split(/[/\\]/).at(-1) ?? '').toLowerCase().replace(/\.exe$/, '')
+  if (name === 'ssh-add') return argv.length === 2 && /^-[lL]$/.test(argv[1] ?? '')
+  if (name !== 'ssh-keygen') return false
+  const { set } = keygenOptions(argv)
+  return set.has('l') && [...set].every(letter => 'lfEv'.includes(letter)) && !argv.some(word => MAKES_KEYS.test(word))
+}
+const SETTING_READ = /^(?:--get(?:-all|-regexp|-urlmatch)?|-l|--list|--show-origin|--show-scope)$/
+const SETTING_WRITE = /^(?:--add|--replace-all|--unset(?:-all)?|--rename-section|--remove-section|-e|--edit)$/
+
+/**
+ * Whether a `git config` command only reads. `get` and `list` are its sub-commands only as the first word: later
+ * they are a name or a value, as in `git config gpg.ssh.program /tmp/x get`, which sets. `isSure` is for where a
+ * wrong yes would let a write through: then only a command that says it reads counts.
+ */
+function readsSetting(args: readonly string[], isSure: boolean): boolean {
+  const first = args[0] ?? ''
+  if (args.some(arg => SETTING_WRITE.test(arg)) || /^(?:set|unset|rename-section|remove-section|edit)$/.test(first)) return false
+  if (/^(?:get|list)$/.test(first) || args.some(arg => SETTING_READ.test(arg))) return true
+  // `git config name` reads, and `git config name value` sets.
+  return !isSure && args.filter(arg => !arg.startsWith('-')).length < 2
+}
+
+/**
+ * What in this command is a person's part of signing an approval: making a signature, making or changing an SSH
+ * key, or changing the key git signs with. '' when nothing. `marks` are texts only a signing command holds.
+ */
+export function signsOrKeys(command: Command, text: string, marks: readonly string[]): string {
+  const isIndirect = command.isOpaque || command.parts.some(part => runsText(part.argv))
+  for (const part of command.parts) {
+    const argv = part.argv
+    const name = ((argv[0] ?? '').split(/[/\\]/).at(-1) ?? '').toLowerCase().replace(/\.exe$/, '')
+    // `-Y sign` in any program's words: `ssh-keygen`, or a password manager's signer that takes the same options.
+    // `ssh-keygen` reads only the first four letters, so `-Y signed` signs too, and `-qY sign` is the same option.
+    if (argv.some((word, at) => /^-[A-Za-z]*Y[sS][iI][gG][nN]/.test(word) || (/^-[A-Za-z]*Y$/.test(word) && /^sign/i.test(argv[at + 1] ?? '')))) return 'signing with an SSH key'
+    if (name === 'ssh-keygen') {
+      const { set, does } = keygenOptions(argv)
+      // `-Y` wins over every other option, so what follows it has to be a check that is known. `-Y $OP` may be anything.
+      if (does.startsWith('sign') || (set.has('Y') && !CHECKS.test(does))) return 'signing with an SSH key'
+      const isReader = [...'lLFRHBeiy'].some(letter => set.has(letter)) || CHECKS.test(does)
+      const makes = [...'tApcKN'].some(letter => set.has(letter)) || argv.some(word => MAKES_KEYS.test(word))
+      if (!isReader || makes) return 'making or changing an SSH key'
+    }
+    const git = gitArgs(argv)
+    if (git?.sub === 'config' && git.args.some(arg => /^(?:gpg(?:\.|$)|user\.signingkey$)/i.test(arg)) && !readsSetting(git.args, false)) {
+      return 'changing the key or the program git signs with'
+    }
+  }
+  if (isIndirect && /-[A-Za-z]*Y["',\s]*[sS][iI][gG][nN]/.test(text)) return 'signing with an SSH key'
+  if (isIndirect && /\bssh-keygen(?:\.exe)?\b["',\s]+(?:[^|;&\n]*\s)?-(?:t|A|p|c|K|N)\b/.test(text)) return 'making or changing an SSH key'
+  // A search for such a text, or a commit message that holds it, signs nothing.
+  const isHarmless = (part: Part) => {
+    const git = gitArgs(part.argv)
+    if (git) return git.isPlain && (READS_GIT.test(git.sub) || WRITES_GIT_MESSAGE.test(git.sub))
+    if (part.argv[0] === 'gh') return WRITES_HOST_MESSAGE.test(part.argv.slice(1, 3).join(' '))
+    return part.argv.length === 0 || READS_ONLY.test(part.argv[0] ?? '')
+  }
+  const isReading = !command.isOpaque && command.parts.every(part => part.writesTo.length === 0 && isHarmless(part))
+  if (!isReading && marks.some(mark => text.includes(mark))) return 'signing an approval'
+  return ''
+}
+
 /** A branch the command may be on at some point. `name` is '' for the one that is active when it starts. */
 export type OnBranch = {
   name: string
@@ -589,7 +689,7 @@ function bare(raw: string): string {
   return squash(raw.replace(/\s*(?:2>&1|>\s*\/dev\/null)(?=\s|$)/g, ' '))
 }
 
-const READERS = /^(?:cd|pwd|ls|echo|printf|true|false|:|cat|head|tail|wc|date|sleep|which|test|\[|grep|rg|jq|sort|cut|tr|basename|dirname|diff)$/
+const READERS = /^(?:cd|pwd|ls|echo|printf|true|false|:|cat|head|tail|wc|date|sleep|which|command|test|\[|grep|rg|jq|sort|cut|tr|basename|dirname|diff)$/
 const SAFE_VARIABLE = /^(?:CI|NODE_ENV|LANG|LC_\w+|TZ|NO_COLOR|FORCE_COLOR)=/
 const GIT_WHILE_LOCKED = /^(?:fetch|pull|add|commit|switch|branch|worktree|push|merge|status|log|diff|show|remote|rev-parse|ls-files|ls-remote|merge-base|blame|describe|shortlog|rev-list|cat-file|tag)$/
 const STASH_WHILE_LOCKED = /^(?:|push|save|pop|apply|list|show)$/
@@ -613,12 +713,16 @@ export function lockedRefusal(command: Command, allowed: readonly string[], reco
     if (part.argv.length === 0) continue
     const name = part.argv[0] ?? ''
     if (READERS.test(name) && !part.argv.some(arg => WRITES_BY_OPTION.test(arg) || (name === 'sort' && arg.startsWith('-o')))) continue
+    // What setup runs to show a person their public keys.
+    if (showsKeys(part.argv)) continue
     const git = gitArgs(part.argv)
     if (git && /^(?:git|\/.*)$/.test(name)) {
       const isRisky = git.args.some(arg => WRITES_BY_OPTION.test(arg) || /^--(?:upload-pack|receive-pack|exec)\b|^ext::|^--ext-diff/.test(arg))
       const isForced = git.sub === 'switch' && git.args.some(arg => /^(?:-f|--force|--discard-changes)$/.test(arg))
       if (git.isPlain && !isRisky && !isForced && GIT_WHILE_LOCKED.test(git.sub)) continue
       if (git.isPlain && git.sub === 'stash' && STASH_WHILE_LOCKED.test(git.args.find(arg => !arg.startsWith('-')) ?? '')) continue
+      // Reading a setting, as setup does to find the key git signs with.
+      if (git.isPlain && !isRisky && git.sub === 'config' && readsSetting(git.args, true)) continue
       if (git.isPlain && git.sub === 'checkout' && /^-[bB]$/.test(git.args[0] ?? '')) continue
       return `\`git ${git.sub}\` can change files`
     }

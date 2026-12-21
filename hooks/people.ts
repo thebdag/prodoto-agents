@@ -4,10 +4,10 @@ import type { EngineInterface } from 'claude-code'
 
 import type { FeatureView } from '../types'
 import {
+  checkCommands,
   checksFor,
   focusName,
   gateFingerprint,
-  liveWaivers,
   proofsFor,
   readDocs,
   readLock,
@@ -20,7 +20,8 @@ import {
 } from './feature'
 import { changedFiles, codeHash, head, userName } from './git'
 import { isPlanned, proof } from './plan'
-import { addReleased, changeLedger, definedIds, featureNames, LEARNINGS, readText, recordsOf, stateOf, type Project } from './project'
+import { changeLedger, definedIds, featureNames, LEARNINGS, notMadeHere, readLedger, readText, recordsOf, stateOf, type Approval, type Project, type Waiver } from './project'
+import { cannotSign, checkSignature, messageOf, sign, signatureIn, signedOnes, type Kind } from './sign'
 import { sentence, short, squash } from './text'
 
 const NO_PROJECT = 'Prodoto is not set up in this project. Run /prodoto:setup.'
@@ -34,15 +35,81 @@ async function askPerson($: EngineInterface, question: string, options: [string,
   }
 }
 
-async function approver($: EngineInterface, project: Project): Promise<{ name: string; refusal: string }> {
-  const { name, email } = await userName($, project.root)
-  if (!name) return { name: '', refusal: 'Git does not know your name, so the approval cannot be signed. Set it with: git config user.name "Your Name"' }
-  const allowed = project.config.approvers.map(one => one.toLowerCase())
-  const isAllowed = allowed.length === 0 || allowed.includes(name.toLowerCase()) || (email !== '' && allowed.includes(email.toLowerCase()))
-  return { name, refusal: isAllowed ? '' : `${name} is not on this project's list of approvers (${project.config.approvers.join(', ')}).` }
+const NOBODY = 'Nobody could be asked, so nothing was approved. An approval needs a person in an open session.'
+
+// ---------------------------------------------------------------- signing
+
+// A person said yes, and their key could not sign from here. The entry waits for the signature they make in
+// their own terminal. It waits in memory only, for as long as the session runs: the store grants nothing.
+type Waiting<T> = { entry: T; message: string; sigPath: string; text: string }
+const waiting = new Map<string, Waiting<Approval | Waiver>>()
+
+type Signed<T> = { entry: T & { sig: string }; text?: undefined } | { entry?: undefined; text: string }
+
+/**
+ * Has an approver sign an entry. `make` gives the entry for an approver's name, as the name is part of what is
+ * signed. When the key cannot sign from here, the answer is the command for the person, and the entry waits.
+ */
+async function signed<T extends Approval | Waiver>(
+  $: EngineInterface,
+  project: Project,
+  feature: string,
+  id: string,
+  kind: Kind,
+  make: (by: string) => T,
+  what: string,
+  again: string,
+): Promise<Signed<T>> {
+  const said = await sign($, project, by => messageOf(project, feature, make(by), kind), what, again)
+  if ('problem' in said) return { text: `Not signed, so nothing was recorded. ${said.problem}` }
+  if ('byHand' in said) {
+    const { by, message, sigPath, text } = said.byHand
+    if (waiting.size > 50) waiting.clear()
+    waiting.set(id, { entry: make(by), message, sigPath, text })
+    return { text }
+  }
+  return { entry: { ...make(said.by), sig: said.sig } }
 }
 
-const NOBODY = 'Nobody could be asked, so nothing was approved. An approval needs a person in an open session.'
+/** The entry that waits under `id`, with the signature the person made for it, when `isSame` says it is still what they said yes to. */
+async function signedByHand<T extends Approval | Waiver>(
+  $: EngineInterface,
+  project: Project,
+  id: string,
+  isSame: (entry: T) => boolean,
+): Promise<Signed<T> | undefined> {
+  const held = waiting.get(id) as Waiting<T> | undefined
+  if (!held) return undefined
+  if (!isSame(held.entry)) {
+    waiting.delete(id)
+    return undefined
+  }
+  const sig = signatureIn((await readText($, held.sigPath)) ?? '')
+  if (sig === '') return { text: held.text }
+  const key = project.config.approvers.find(one => one.name === held.entry.by)?.key ?? ''
+  let found = 'invalid'
+  for (const text of [held.message, `${held.message}\n`, `${held.message}\r\n`]) {
+    found = await checkSignature($, key, text, sig)
+    if (found !== 'invalid') break
+  }
+  if (found !== 'valid') {
+    const why = found === 'unchecked' ? 'could not be checked. That needs `ssh-keygen` from OpenSSH 8.1 or later' : `is not one that the key of ${held.entry.by} made for this text`
+    return { text: `Not signed. The signature in ${held.sigPath} ${why}.\n\n${held.text}` }
+  }
+  waiting.delete(id)
+  await $.fs.remove(held.sigPath).catch(() => undefined)
+  return { entry: { ...held.entry, sig } }
+}
+
+/** A line for the person when results an approval rests on were not written by this computer's plugin. */
+async function fromElsewhere($: EngineInterface, project: Project, lock: Lock, gates: readonly string[], isRelease: boolean): Promise<string[]> {
+  const runs = isRelease ? checkCommands(project, lock).flatMap(command => lock.ledger.runs.filter(run => squash(run.command) === command).slice(-1)) : []
+  const agents = lock.ledger.agents.filter(one => gates.includes(one.gate))
+  const count = await notMadeHere($, lock.docs.name, [...runs, ...agents])
+  if (count === 0) return []
+  const [was, they] = count === 1 ? ['was', 'it'] : ['were', 'they']
+  return [`${count} of the check results and review records this rests on ${was} not recorded on this computer: ${they} came with the ledger, for example from a teammate. Approve only if you trust where ${they} came from.`]
+}
 
 async function pick($: EngineInterface, project: Project, wanted: string | undefined): Promise<{ name: string; problem: string }> {
   const name = await focusName($, project, wanted)
@@ -70,8 +137,7 @@ async function approvePlan($: EngineInterface, project: Project, lock: Lock): Pr
   const { docs, ledger } = lock
   const name = docs.name
   if (lock.approval) return `The plan for "${name}" is already approved, by ${lock.approval.by}. The code is open for it.`
-  const now = await $.clock.now()
-  const waivers = lock.isTrusted ? liveWaivers(ledger, today(now)) : []
+  const { waivers } = lock
   const checks = await checksFor($, project, lock)
   const problems = checks.filter(one => !one.ok).map(one => `Check ${one.id}, ${one.title}:\n${one.problems.map(text => `  - ${text}`).join('\n')}`)
   const reviews = []
@@ -81,8 +147,18 @@ async function approvePlan($: EngineInterface, project: Project, lock: Lock): Pr
     if (!review.ok) problems.push(`Review: ${review.problem}.`)
   }
   if (problems.length > 0) return `Not approved. The plan for "${name}" is not ready.\n\n${problems.join('\n')}`
-  const { name: by, refusal } = await approver($, project)
+  const refusal = cannotSign(project)
   if (refusal) return `Not approved. ${refusal}`
+  const id = `${project.root}\n${name}\nplan`
+  const done = async (entry: Approval) => {
+    await record($, project, name, entry)
+    // A signature made by hand comes later than the yes it belongs to. Work that stopped in between stays stopped.
+    const now = await readLock($, project, name)
+    if (!now.approval) return `Approved by ${entry.by}, and signed. The code for "${name}" is still locked: ${sentence(now.reason)} To open it, type /prodoto:approve plan ${name} once more.`
+    return `Approved by ${entry.by}, and signed. The code is open for "${name}" (plan ${short(docs.fingerprint)}). Type /prodoto:next to build it.`
+  }
+  const byHand = await signedByHand<Approval>($, project, id, entry => entry.fingerprint === docs.fingerprint)
+  if (byHand) return byHand.entry ? done(byHand.entry) : byHand.text
 
   const files = [...new Set(lock.planned.map(one => one.path))]
   const waived = checks.filter(one => one.waived)
@@ -94,11 +170,11 @@ async function approvePlan($: EngineInterface, project: Project, lock: Lock): Pr
     [
       `Approve the plan for "${name}"?`,
       ...(lock.stops.length > 0 ? [`It stopped because: ${lock.stops.join(' ')}`] : []),
-      ...(lock.isTrusted ? [] : ['Its earlier approvals came from somewhere else and are replaced.']),
       `Size: ${docs.size}. ${lock.list.length} task${lock.list.length === 1 ? '' : 's'}, ${files.length} file${files.length === 1 ? '' : 's'}.`,
       waived.length > 0 ? `${7 - waived.length} of 7 checks pass, ${waived.length} waived (${waived.map(one => one.id).join(', ')}).` : 'All 7 checks pass.',
       ...(reviews.length > 0 ? [`The review proved ${proven} claims and found ${found} problems, ${fixed} fixed.`] : []),
-      'Claude can then change the files the plan names, and no others.',
+      ...(await fromElsewhere($, project, lock, reviewGates(docs.size).filter(one => one !== 'code'), false)),
+      'Claude can then change the files the plan names, and no others. Your key signs the approval.',
     ].join(' '),
     ['Approve', 'Not yet'],
   )
@@ -111,33 +187,33 @@ async function approvePlan($: EngineInterface, project: Project, lock: Lock): Pr
   const baseline = ((await changedFiles($, project)) ?? []).filter(file => !strays.has(file))
   const commit = await head($, project.root)
   const at = new Date(await $.clock.now()).toISOString()
-  await changeLedger($, project, name, old => ({
-    ...old,
-    approvals: [
-      ...old.approvals,
-      {
-        gate: 'plan',
-        fingerprint: docs.fingerprint,
-        by,
-        at,
-        size: docs.size,
-        ready: `${7 - waived.length}/7`,
-        files,
-        baseline: baseline.filter(file => !isPlanned(file, lock.planned)),
-        head: commit,
-        waivers: waivers.map(one => one.id),
-      },
-    ],
-  }))
-  return `Approved by ${by}. The code is open for "${name}" (plan ${short(docs.fingerprint)}). Type /prodoto:next to build it.`
+  const make = (by: string): Approval => ({
+    gate: 'plan',
+    fingerprint: docs.fingerprint,
+    by,
+    at,
+    size: docs.size,
+    ready: `${7 - waived.length}/7`,
+    files,
+    baseline: baseline.filter(file => !isPlanned(file, lock.planned)),
+    head: commit,
+    waivers: waivers.map(one => one.id),
+  })
+  const signing = await signed($, project, name, id, 'approval', make, `the approval of the plan for "${name}"`, `/prodoto:approve plan ${name}`)
+  return signing.entry ? done(signing.entry) : signing.text
+}
+
+/** Writes a signed approval into the ledger. */
+async function record($: EngineInterface, project: Project, name: string, entry: Approval): Promise<void> {
+  await changeLedger($, project, name, old => ({ ...old, approvals: [...old.approvals, entry] }))
 }
 
 async function releaseProblems($: EngineInterface, project: Project, lock: Lock, code: string): Promise<string[]> {
-  const { docs, ledger } = lock
+  const { docs } = lock
   if (!lock.approval) return [`The plan is not approved: ${sentence(lock.reason)}`]
   if (code === '') return ['This project is not in git, so a release cannot be tied to its code. Run git init and commit first.']
   const problems = await treeProblems($, project, lock)
-  const waived = new Set(liveWaivers(ledger, today(await $.clock.now())).map(one => one.item))
+  const waived = new Set(lock.waivers.map(one => one.item))
   if (!waived.has('evidence')) {
     for (const one of proofsFor(project, lock, code)) {
       if (one.state === 'passed' || one.state === 'by hand') continue
@@ -162,8 +238,16 @@ async function approveRelease($: EngineInterface, project: Project, lock: Lock):
   }
   const problems = await releaseProblems($, project, lock, code)
   if (problems.length > 0) return `Not approved. "${name}" is not ready to release.\n\n${problems.map(one => `- ${one}`).join('\n')}`
-  const { name: by, refusal } = await approver($, project)
+  const refusal = cannotSign(project)
   if (refusal) return `Not approved. ${refusal}`
+  const id = `${project.root}\n${name}\nrelease`
+  const done = async (entry: Approval) => {
+    await record($, project, name, entry)
+    await addReleaseResult($, project, lock, entry.at)
+    return `Release approved by ${entry.by}, and signed. Claude may merge this code (${short(code)}) and nothing else. Type /prodoto:next to ship it.`
+  }
+  const byHand = await signedByHand<Approval>($, project, id, entry => entry.fingerprint === code)
+  if (byHand) return byHand.entry ? done(byHand.entry) : byHand.text
 
   const real = proof(lock.docs.plan ?? '')
   if (real?.byHand) {
@@ -174,7 +258,11 @@ async function approveRelease($: EngineInterface, project: Project, lock: Lock):
   const checks = proofsFor(project, lock, code).filter(one => one.state === 'passed').length
   const said = await askPerson(
     $,
-    `Approve the release of "${name}"? ${checks} check${checks === 1 ? '' : 's'} passed on this exact code. Claude can then merge it. Claude cannot deploy it or tag it: that stays with you.`,
+    [
+      `Approve the release of "${name}"? ${checks} check${checks === 1 ? '' : 's'} passed on this exact code.`,
+      ...(await fromElsewhere($, project, lock, ['code'], true)),
+      'Claude can then merge it. Claude cannot deploy it or tag it: that stays with you. Your key signs the approval.',
+    ].join(' '),
     ['Approve release', 'Not yet'],
   )
   if (said === 'nobody') return NOBODY
@@ -183,16 +271,28 @@ async function approveRelease($: EngineInterface, project: Project, lock: Lock):
 
   const at = new Date(await $.clock.now()).toISOString()
   const commit = await head($, project.root)
-  const ledger = await changeLedger($, project, name, old => ({
-    ...old,
-    approvals: [
-      ...old.approvals,
-      { gate: 'release', fingerprint: code, by, at, size: lock.docs.size, ready: lock.approval?.ready ?? '', files: [], baseline: [], head: commit, waivers: [] },
-    ],
-  }))
-  await addReleased($, code)
+  const make = (by: string): Approval => ({
+    gate: 'release',
+    fingerprint: code,
+    by,
+    at,
+    size: lock.docs.size,
+    ready: lock.approval?.ready ?? '',
+    files: [],
+    baseline: [],
+    head: commit,
+    waivers: [],
+  })
+  const signing = await signed($, project, name, id, 'approval', make, `the approval of the release of "${name}"`, `/prodoto:approve release ${name}`)
+  return signing.entry ? done(signing.entry) : signing.text
+}
+
+/** The row of a released feature in the results table. Only signed approvals and waivers are counted. */
+async function addReleaseResult($: EngineInterface, project: Project, lock: Lock, at: string): Promise<void> {
+  const name = lock.docs.name
+  const ledger = await readLedger($, project, name)
   const review = await reviewFor($, project, lock, 'code', false)
-  const plans = ledger.approvals.filter(one => one.gate === 'plan').length
+  const plans = (await signedOnes($, project, name, ledger.approvals.filter(one => one.gate === 'plan'), 'approval')).length
   await addResult($, project, [
     at.slice(0, 10),
     name,
@@ -202,9 +302,8 @@ async function approveRelease($: EngineInterface, project: Project, lock: Lock):
     String(ledger.surprises.length),
     String(new Set(ledger.stops.filter(one => one.kind === 'files').flatMap(one => one.files)).size),
     lock.docs.size === 'small' ? 'none' : `${review.found} / ${review.fixed}`,
-    String(ledger.waivers.length),
+    String((await signedOnes($, project, name, ledger.waivers, 'waiver')).length),
   ], plans > 1 && stateOf(await readText($, `${recordsOf(project)}/${name}/ship.md`)) !== 'merged')
-  return `Release approved by ${by}. Claude may merge this code (${short(code)}) and nothing else. Type /prodoto:next to ship it.`
 }
 
 // ---------------------------------------------------------------- waive
@@ -227,18 +326,28 @@ export async function waive($: EngineInterface, project: Project | undefined, ar
   if (reason.length < 8) return 'Give a reason someone else can follow later.'
   const { name, problem } = await pick($, project, said[2])
   if (problem) return problem
-  const { name: by, refusal } = await approver($, project)
+  const refusal = cannotSign(project)
   if (refusal) return `Not waived. ${refusal}`
   const what = /^\d$/.test(item) ? `readiness check ${item}` : item === 'review' ? 'the advocate and adversary reviews' : 'the check results needed for release'
-  const answer = await askPerson($, `Waive ${what} for "${name}" until ${expires}? Reason: ${reason}`, ['Waive', 'Keep it'])
+  const id = `${project.root}\n${name}\nwaiver`
+  const done = async (entry: Waiver) => {
+    await changeLedger($, project, name, old => ({ ...old, waivers: [...old.waivers, entry] }))
+    return `Waived by ${entry.by}, and signed: ${what} for "${name}", until ${expires}. It is recorded with the reason.`
+  }
+  const byHand = await signedByHand<Waiver>($, project, id, entry => entry.item === item && entry.reason === reason && entry.expires === expires)
+  if (byHand) return byHand.entry ? done(byHand.entry) : byHand.text
+
+  const answer = await askPerson($, `Waive ${what} for "${name}" until ${expires}? Reason: ${reason} Your key signs the waiver.`, ['Waive', 'Keep it'])
   if (answer === 'nobody') return NOBODY
   if (answer === 'no') return 'Nothing was waived.'
   const at = new Date(await $.clock.now()).toISOString()
-  await changeLedger($, project, name, old => ({
-    ...old,
-    waivers: [...old.waivers, { id: `W-${old.waivers.length + 1}`, item, reason, by, at, expires }],
-  }))
-  return `Waived by ${by}: ${what} for "${name}", until ${expires}. It is recorded with the reason.`
+  // The number is part of what is signed, so it is fixed before the signature is made.
+  const taken = new Set((await readLedger($, project, name)).waivers.map(one => one.id))
+  let number = taken.size + 1
+  while (taken.has(`W-${number}`)) number++
+  const make = (by: string): Waiver => ({ id: `W-${number}`, item, reason, by, at, expires })
+  const signing = await signed($, project, name, id, 'waiver', make, `the waiver for "${name}"`, 'the same /prodoto:waive command')
+  return signing.entry ? done(signing.entry) : signing.text
 }
 
 // ---------------------------------------------------------------- learnings
@@ -290,7 +399,8 @@ export async function learn($: EngineInterface, project: Project | undefined, on
   )
   if (said === 'nobody') return 'Nobody could be asked, so the learning was not added. Show it to the person in your answer.'
   if (said === 'no') return 'The person left it out. Ask what they would change, if it matters.'
-  const { name: by } = await userName($, project.root)
+  // The name git is set up with is a label here. A learning opens nothing, so it is not signed.
+  const by = await userName($, project.root)
   const text = (await learningsText($, project)).trimEnd()
   const last = Math.max(0, ...definedIds(text, 'L').map(entry => Number(entry.id.slice(2))))
   const id = `L-${String(last + 1).padStart(3, '0')}`
@@ -375,7 +485,9 @@ export function describe(view: FeatureView, isGated: boolean): string {
 export async function check($: EngineInterface, project: Project | undefined, wanted: string | undefined): Promise<string> {
   if (!project) return NO_PROJECT
   const { name, problem } = await pick($, project, wanted)
-  const head = `Records: ${project.config.recordsDir}/. Gates: ${project.config.gates ? 'on' : 'off (nothing is blocked)'}. Test command: ${project.config.testCommand ? `\`${project.config.testCommand}\`` : 'not set'}.`
+  const { approvers, unkeyed } = project.config
+  const who = cannotSign(project) || `Project: ${project.config.project}. Approvers, each with a key: ${approvers.map(one => one.name).join(', ')}.${unkeyed.length > 0 ? ` Listed without a key that can be read: ${unkeyed.join(', ')}.` : ''}`
+  const head = `Records: ${project.config.recordsDir}/. Gates: ${project.config.gates ? 'on' : 'off (nothing is blocked)'}. Test command: ${project.config.testCommand ? `\`${project.config.testCommand}\`` : 'not set'}.\n${who}`
   if (problem) return `${head}\n${problem}`
   const lock = await readLock($, project, name)
   const view = await viewOf($, project, lock)

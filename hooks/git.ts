@@ -3,7 +3,7 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import { CONFIG, type Project, resolvePath } from './project'
+import { CONFIG, LEDGER, type Project, resolvePath } from './project'
 
 async function git($: EngineInterface, root: string, args: string[], env?: Record<string, string>): Promise<string | undefined> {
   try {
@@ -18,10 +18,9 @@ export async function head($: EngineInterface, root: string): Promise<string> {
   return ((await git($, root, ['rev-parse', '-q', '--verify', 'HEAD'])) ?? '').trim()
 }
 
-export async function userName($: EngineInterface, root: string): Promise<{ name: string; email: string }> {
-  const name = ((await git($, root, ['config', 'user.name'])) ?? '').trim()
-  const email = ((await git($, root, ['config', 'user.email'])) ?? '').trim()
-  return { name, email }
+/** The name git is set up with. It labels who agreed to a learning. It is no proof of a person: anyone can set it. */
+export async function userName($: EngineInterface, root: string): Promise<string> {
+  return ((await git($, root, ['config', 'user.name'])) ?? '').trim()
 }
 
 export async function currentBranch($: EngineInterface, root: string): Promise<string> {
@@ -160,6 +159,20 @@ export async function isApprovedCode(
   if (parents.length !== 2) return false
   const tree = await mergedTree($, root, one, two)
   return tree !== '' && (await committedFiles($, project, tree, commit)).length === 0 && (await again(one)) && again(two)
+}
+
+/** The ledgers a commit holds in the records folder, each with the name of its feature. */
+export async function ledgersAt($: EngineInterface, project: Project, commit: string): Promise<{ feature: string; text: string }[]> {
+  const dir = project.config.recordsDir
+  const listed = (await git($, project.root, ['ls-tree', '-r', '--name-only', '-z', commit, '--', dir])) ?? ''
+  const out: { feature: string; text: string }[] = []
+  for (const path of listed.split('\0').slice(0, 5000)) {
+    const [feature = '', file, more] = path.startsWith(`${dir}/`) ? path.slice(dir.length + 1).split('/') : []
+    if (file !== LEDGER || more !== undefined || feature === '' || feature.startsWith('.') || out.length >= 100) continue
+    const text = await git($, project.root, ['show', `${commit}:./${path}`])
+    if (text !== undefined) out.push({ feature, text })
+  }
+  return out
 }
 
 /** Whether git knows any file under this path. */

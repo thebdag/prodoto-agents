@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'claude-code/testing'
 
-import { CSV_PLAN, fakeProject, GATED, ROOT } from './support'
+import { CSV_PLAN, fakeProject, GATED, ledgerOf, planApproval, ROOT } from './support'
 
 const PLAN = 'docs/aisdlc/csv-export/plan.md'
 const edit = (path: string) => ({ tool: 'Edit', input: { file_path: `${ROOT}/${path}`, old_string: 'a', new_string: 'b' } })
@@ -273,13 +273,12 @@ describe('an approved plan', () => {
     expect(said.reason).toContain('the plan, spec or intent changed after it was approved')
   })
 
+  // Forged and copied approvals are in sign.test.ts.
   test('written into the ledger by hand does not count', async ($, on) => {
-    const fake = fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN }, answer: () => 'Approve' })
-    await $.command.run(approve('plan csv-export'))
-    const ledger = `${ROOT}/docs/aisdlc/csv-export/ledger.json`
-    fake.files.set(ledger, (fake.files.get(ledger) ?? '').replace('Pat Lee', 'Someone Else'))
+    const forged = ledgerOf({ approvals: [await planApproval()] })
+    fakeProject(on, { files: { '.prodoto.json': GATED, [PLAN]: CSV_PLAN, 'docs/aisdlc/csv-export/ledger.json': forged } })
     const said = await $.tool.check(edit('src/export.ts'))
     expect(said.decision).toBe('deny')
-    expect(said.reason).toContain('changed outside Prodoto')
+    expect(said.reason).toContain('its approval is not signed, so it does not count')
   })
 })

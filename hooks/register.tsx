@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { NO_PROJECT, gateFingerprint, readDocs, snapshotOf } from './feature'
-import { judge, sessionProject, WRITES } from './gate'
+import { isPlainRead, judge, sessionProject, WRITES } from './gate'
 import { lookAfter, lookBefore } from './evidence'
 import { draw } from './panel'
 import { approve, check, learn, status, surprise, waive } from './people'
@@ -100,7 +100,7 @@ export const register: Register = on => {
     // Something broke while judging. In a project with gates that means no; elsewhere the lock has no say.
     // When even the project cannot be found, it means no too: a handler that throws is skipped, which would let the call run.
     const project = await sessionProject($).catch(() => 'unknown' as const)
-    if (e.isReadOnly === true || (project !== 'unknown' && !project?.config.gates)) return next(e)
+    if (isPlainRead({ input: e.input, isReadOnly: e.isReadOnly === true }) || (project !== 'unknown' && !project?.config.gates)) return next(e)
     return { decision: 'deny', reason: 'Prodoto could not judge this call, so it was refused. Tell the person, and say what you were trying to run.' }
   })
 
