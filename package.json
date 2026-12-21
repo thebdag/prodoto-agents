@@ -2,9 +2,11 @@
   "private": true,
   "description": "Development scripts only. The plugin itself has no dependencies.",
   "scripts": {
+    "check": "node scripts/check.mjs",
     "validate": "claude plugin validate --strict . && claude plugin validate --strict .claude-plugin/marketplace.json",
     "typecheck": "tsc -p .",
-    "test": "claude plugin test ."
+    "test": "claude plugin test .",
+    "verify": "npm run check && npm run validate && npm run typecheck && npm test"
   },
   "devDependencies": {
     "typescript": "5.9.3"

@@ -1,19 +1,14 @@
-# Learnings
+# ADR 0001: Why the checks are what they are
 
-What using Prodoto has taught us about Prodoto. Each learning names the part of the plugin that
-answers it. To propose one, open an issue with the same five lines. No project names, please.
+Status: accepted. Moved from the repository's old `LEARNINGS.md`. This is not the `LEARNINGS.md` the plugin keeps in a user's project.
 
-## Results
+Each entry is a miss that one of Prodoto's checks, gates or stops now answers, and names that part of the plugin. Read the entry before you change or weaken that part.
 
-Filled in from builds whose owners chose to share their row. Nothing is sent by the plugin.
+The first eight come from work done before the plugin was written. The ones after that come from testing the plugin.
 
-| Date | Version | Size | Worked first time | Failed checks | Surprises | Unplanned files | Review: found / fixed | Waivers |
-| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+To propose a new one, open an issue with the same five lines. No project names, please. It is added here once a maintainer agrees.
 
-## Learnings
-
-The first eight come from work done before the plugin was written. They are why the checks are what they are.
-The ones after that come from testing the plugin.
+## Entries
 
 ### L-001: Passing tests are not a working product
 
