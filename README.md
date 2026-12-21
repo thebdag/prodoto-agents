@@ -57,7 +57,7 @@ You run it with commands that Claude cannot use. `waive` skips one check, here n
 
 Then type `/prodoto:setup` in your project. It asks where records live, whether the gates are on (off, nothing is blocked), who can approve, your test command, and what counts as a deploy.
 
-You need git 2.38 or later, and GitHub's `gh` tool to merge pull requests. On GitLab, Azure DevOps, AWS CodeCommit and Gerrit, a person merges: Prodoto refuses Claude's merge commands there, because it can compare only GitHub pull requests and git pushes with the approved release. With an older git, Prodoto cannot tell that a merge brings in only approved code, so it asks for a new approval. CI runs the checks and tests on Linux and macOS with Claude Code 2.1.353. Windows is not tested yet.
+You need git 2.38 or later, and GitHub's `gh` tool to merge pull requests. On GitLab, Azure DevOps, AWS CodeCommit and Gerrit, a person merges: Prodoto refuses Claude's merge commands there, because it can compare only GitHub pull requests and git pushes with the approved release. With an older git, Prodoto cannot tell that a merge brings in only approved code, so it asks for a new approval. CI runs the checks and tests on Linux, macOS and Windows with Claude Code 2.1.353. The tests use a stand-in for the disk and for git, and Prodoto has not been tried on a real project on Windows yet.
 
 ## Use
 
