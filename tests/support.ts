@@ -2,7 +2,7 @@
 // Each hook here stands for the engine beneath the plugin: files, git, the clock and the person.
 
 import type { FsEntry, On, ProcessRunResult } from 'claude-code'
-import { mock } from 'claude-code/testing'
+import { mock, type MockClock } from 'claude-code/testing'
 
 export const ROOT = '/work'
 export const NOW = Date.parse('2030-01-15T10:00:00Z')
@@ -12,6 +12,10 @@ export type Fake = {
   files: Map<string, string>
   /** The questions the plugin put to the person, in order. */
   asked: string[]
+  /** The clock the plugin reads, starting at NOW. */
+  clock: MockClock
+  /** The toasts the plugin showed, in order. */
+  toasts: string[]
 }
 
 export type Options = {
@@ -19,6 +23,8 @@ export type Options = {
   files: Record<string, string>
   /** The label the person picks for each question. */
   answer?: (question: string) => string
+  /** A disk like macOS's or Windows': `src/Orders.ts` finds `src/orders.ts`, and names keep the spelling they were made with. */
+  isCaseBlind?: boolean
 }
 
 const ran = (exitCode: number, stdout = ''): ProcessRunResult => ({ exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
@@ -28,32 +34,38 @@ const at = (path: string) => `${ROOT}/${path}`
 export function fakeProject(on: On, options: Options): Fake {
   const files = new Map(Object.entries(options.files).map(([path, text]) => [at(path), text]))
   const asked: string[] = []
-  const isDir = (path: string) => path === '/' || [...files.keys()].some(one => one.startsWith(`${path}/`))
+  const toasts: string[] = []
+  const same = (one: string, two: string) => (options.isCaseBlind ? one.toLowerCase() === two.toLowerCase() : one === two)
+  const under = (path: string, dir: string) => same(path.slice(0, dir.length + 1), `${dir}/`)
+  const stored = (path: string) => [...files.keys()].find(one => same(one, path)) ?? path
+  const isDir = (path: string) => path === '/' || [...files.keys()].some(one => under(one, path))
   const missing = (path: string) => ({ deny: `ENOENT: no such file or directory, '${path}'` })
 
   mock.store(on)
-  mock.clock(on, { now: NOW })
+  const clock = mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
   on('session.root', () => ({ value: ROOT }))
 
   on('fs.read', (_, e) => {
-    const text = files.get(e.path)
+    const text = files.get(stored(e.path))
     return text === undefined ? missing(e.path) : { value: text }
   })
   on('fs.write', (_, e) => {
-    files.set(e.path, e.text)
+    files.set(stored(e.path), e.text)
     return { value: undefined }
   })
-  on('fs.exists', (_, e) => ({ value: files.has(e.path) || isDir(e.path) }))
+  on('fs.exists', (_, e) => ({ value: files.has(stored(e.path)) || isDir(e.path) }))
   on('fs.stat', (_, e) => {
-    if (!files.has(e.path) && !isDir(e.path)) return missing(e.path)
-    const kind = files.has(e.path) ? 'file' : 'dir'
-    return { value: { kind, size: files.get(e.path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: e.path } }
+    const path = stored(e.path)
+    if (!files.has(path) && !isDir(e.path)) return missing(e.path)
+    const kind = files.has(path) ? 'file' : 'dir'
+    return { value: { kind, size: files.get(path)?.length ?? 0, mtimeMs: NOW, isLink: false, realPath: path } }
   })
   on('fs.list', (_, e) => {
     const found = new Map<string, FsEntry['kind']>()
     for (const path of files.keys()) {
-      if (!path.startsWith(`${e.path}/`)) continue
+      if (!under(path, e.path)) continue
       const [name = '', ...below] = path.slice(e.path.length + 1).split('/')
       found.set(name, below.length > 0 ? 'dir' : 'file')
     }
@@ -68,8 +80,14 @@ export function fakeProject(on: On, options: Options): Fake {
     return { value: ran(128) }
   })
 
-  // The engine allows what no plugin above refused.
+  // The engine allows what no plugin above refused, and shows the panel, the tools and the toasts.
   on('tool.check', () => ({ decision: 'allow' }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__prodoto__${e.name}` } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
 
   on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
     const question = e.questions[0]?.question ?? ''
@@ -78,7 +96,7 @@ export function fakeProject(on: On, options: Options): Fake {
     return { result: { questions: e.questions, answers: { [question]: label } }, text: `"${question}"="${label}"` }
   })
 
-  return { files, asked }
+  return { files, asked, clock, toasts }
 }
 
 /** The settings file of a project whose gates are on. */

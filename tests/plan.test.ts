@@ -13,6 +13,7 @@ const input = (changes: Partial<ReadinessInput> = {}): ReadinessInput => ({
   sources: [],
   duplicateDecisions: [],
   existing: new Set(),
+  spelled: new Map(),
   ours: new Set(),
   ...changes,
 })
@@ -102,6 +103,17 @@ describe('the seven readiness checks', () => {
     const plan = CSV_PLAN.replace('`src/export.ts` (new)', '`src/export.ts`')
     expect(problems({ plan }, 2)).toEqual(['T1: `src/export.ts` does not exist. Fix the path, or mark it (new).'])
     expect(problems({ plan, existing: new Set(['src/export.ts']) }, 2)).toEqual([])
+  })
+
+  test('2: a planned path spells its names as the disk does', () => {
+    const plan = CSV_PLAN.replace('`src/export.ts` (new)', '`src/Export.ts`')
+    expect(problems({ plan, spelled: new Map([['src/Export.ts', 'src/export.ts']]) }, 2)).toEqual([
+      "T1: the plan has `src/Export.ts` where the disk has `src/export.ts`. Git tells the two apart; macOS and Windows do not. Use the disk's spelling, or another name.",
+    ])
+    const folder = CSV_PLAN.replace('`src/export.ts` (new)', '`Src/export.ts` (new)')
+    expect(problems({ plan: folder, spelled: new Map([['Src/export.ts', 'src']]) }, 2)).toEqual([
+      "T1: the plan has `Src` where the disk has `src`. Git tells the two apart; macOS and Windows do not. Use the disk's spelling, or another name.",
+    ])
   })
 
   // L-002: two requirements that each waited for the other.

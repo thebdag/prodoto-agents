@@ -55,7 +55,7 @@ You run it with commands that Claude cannot use. `waive` skips one check, here n
 
 Then type `/prodoto:setup` in your project. It asks where records live, whether the gates are on (off, nothing is blocked), who can approve, your test command, and what counts as a deploy.
 
-You need git, and GitHub's `gh` tool to merge pull requests. Tested on Linux with Claude Code 2.1.353, not yet on macOS or Windows.
+You need git 2.38 or later, and GitHub's `gh` tool to merge pull requests. With an older git, Prodoto cannot tell that a merge brings in only approved code, so it asks for a new approval. CI runs the checks and tests on Linux and macOS with Claude Code 2.1.353. Windows is not tested yet.
 
 ## Use
 

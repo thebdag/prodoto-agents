@@ -7,6 +7,7 @@ import { changedFiles, currentBranch, defaultBranch, fetchCommit, hasTracked, is
 import { isPlanned } from './plan'
 import { CONFIG, findProject, gatedRoots, LEARNINGS, LEDGER, parentOf, realPath, releasedCode, resolvePath, within, type Project } from './project'
 import { cleanUpTargets, gitArgs, lockedRefusal, merges, parse, personOnly, plainWrites, runsText, withoutQuotedText, writesAnyway, withoutWrittenText, type Command, type Merge, type OnBranch, type Part } from './shell'
+import { sentence } from './text'
 
 export type Call = { tool: string; input: unknown; isReadOnly: boolean; agent: string }
 
@@ -129,12 +130,12 @@ export function lockedText(project: Project, locks: readonly Lock[]): string {
   const near = [...locks].reverse().find(one => !one.release && (one.stops.length > 0 || one.last)) ?? locks.findLast(one => !one.release)
   const closed = locks.findLast(one => one.release)
   if (!near && closed) {
-    return `Prodoto: the code is locked. "${closed.docs.name}": ${closed.reason}. To change it again, update its plan.md and a person types /prodoto:approve plan ${closed.docs.name}. For something new, start with /prodoto:next.`
+    return `Prodoto: the code is locked. "${closed.docs.name}": ${sentence(closed.reason)} To change it again, update its plan.md and a person types /prodoto:approve plan ${closed.docs.name}. For something new, start with /prodoto:next.`
   }
   if (!near) {
     return 'Prodoto: the code is locked, because no feature has an approved plan. Start with /prodoto:next. A small fix needs only a short plan.'
   }
-  return `Prodoto: the code is locked. "${near.docs.name}": ${near.reason}. Run /prodoto:next (or the mcp__prodoto__check tool) to see what is missing. ${NOT_AROUND}`
+  return `Prodoto: the code is locked. "${near.docs.name}": ${sentence(near.reason)} Run /prodoto:next (or the mcp__prodoto__check tool) to see what is missing. ${NOT_AROUND}`
 }
 
 // ---------------------------------------------------------------- the shell
@@ -338,7 +339,7 @@ async function judgeMerge($: EngineInterface, project: Project, cwd: string, mer
     if (merge.after.some(sub => sub !== 'fetch')) return alone('`gh pr merge`')
     if (merge.argv.some(word => /[$`*{]/.test(word))) return 'Prodoto: write the pull request number out, so it can be checked against the approved release.'
     const pr = await pullRequest($, dir, merge.argv)
-    if (!pr) return 'Prodoto: the pull request could not be read with `gh pr view`, so it cannot be compared with the approved release.'
+    if (!pr) return 'Prodoto: the pull request could not be read with `gh pr view`, so it cannot be compared with the approved release. Check that `gh` is installed, signed in and on the PATH Claude Code started with.'
     if (!(await fetchCommit($, dir, pr.head))) return `Prodoto: commit ${pr.head.slice(0, 9)} of the pull request is not in this copy. Run \`git fetch\` and try again.`
     if (await isApprovedCode($, project, dir, mainRefs(await defaultBranch($, project), true), pr.head, approved)) return ''
     return `Prodoto: the code in pull request ${pr.number} is not the code a person approved for release. ${ASK_RELEASE}`
