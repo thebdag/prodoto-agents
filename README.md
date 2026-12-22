@@ -59,7 +59,28 @@ You run it with commands that Claude cannot use. `waive` skips one check, here n
 
 Then type `/prodoto:setup` in your project. It asks where records live, whether the gates are on (off, nothing is blocked), who can approve and with which SSH key, your test command, and what counts as a deploy. It never makes a key for you: without one, it gives you the command to make it yourself.
 
-You need git 2.38 or later, OpenSSH 8.1 or later (its `ssh-keygen` signs and checks approvals), and GitHub's `gh` tool to merge pull requests. On GitLab, Azure DevOps, AWS CodeCommit and Gerrit, a person merges: Prodoto refuses Claude's merge commands there, because it can compare only GitHub pull requests and git pushes with the approved release. With an older git, Prodoto cannot tell that a merge brings in only approved code, so it asks for a new approval. CI runs the checks and tests on Linux, macOS and Windows with Claude Code 2.1.353. The tests use a stand-in for the disk, for git and for `ssh-keygen`. Prodoto has not been tried on a real project on Windows yet. Checking a real signature was tried on Linux, and signing with a real key has not been tried yet.
+You need git 2.38 or later, OpenSSH 8.1 or later (its `ssh-keygen` signs and checks approvals), and GitHub's `gh` tool to merge pull requests. On GitLab, Azure DevOps, AWS CodeCommit and Gerrit, a person merges: Prodoto refuses Claude's merge commands there, because it can compare only GitHub pull requests and git pushes with the approved release. With an older git, Prodoto cannot tell that a merge brings in only approved code, so it asks for a new approval. CI runs the checks and tests on Linux, macOS and Windows with Claude Code 2.1.353. The tests use a stand-in for the disk, for git and for `ssh-keygen`. Prodoto has not been tried on a real project on Windows yet. Signing and checking with a real key were tried by hand on Linux, with the two `ssh-keygen` commands that Prodoto runs and a key that an SSH agent holds. Prodoto's own approve command has not been tried with a real key yet.
+
+## Update
+
+Run these in a terminal, then restart Claude Code:
+
+```
+claude plugin marketplace update prodoto
+claude plugin update prodoto@prodoto
+```
+
+The first refreshes the marketplace, which is the list Claude Code installs Prodoto from. The second brings in the new version. [CHANGELOG.md](CHANGELOG.md) says what to do after an update.
+
+If the first command says "GitHub didn't say whether this is still the same repository", Claude Code cannot update Prodoto this way. Remove the marketplace, add it again and install:
+
+```
+claude plugin marketplace remove prodoto
+claude plugin marketplace add thebdag/prodoto-agents
+claude plugin install prodoto@prodoto
+```
+
+The removal uninstalls Prodoto and may delete what it saved on your computer. Your settings and your ledger are files in your project, so they stay. This was seen in December 2026. The likely cause is that this repository uses SHA-256 git objects, a newer way for git to name commits, which the update in Claude Code does not seem to handle yet. A new install works.
 
 ## Use
 
