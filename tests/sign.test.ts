@@ -5,7 +5,7 @@
 import { describe, expect, test, type Engine } from 'claude-code/testing'
 
 import type { Ledger } from '../hooks/project'
-import { CSV_PLAN, fakeProject, GATED, gated, HOME, ledgerOf, MALLORY_KEY, NOW, PAT_KEY, planApproval, ROOT, SAM_KEY, signature, signedEntry, type Fake } from './support'
+import { CSV_PLAN, fakeProject, GATED, gated, HOME, ledgerOf, MALLORY_KEY, NOW, PAT_KEY, planApproval, ROOT, rootInStore, SAM_KEY, signature, signedEntry, type Fake } from './support'
 
 const PLAN = 'docs/aisdlc/csv-export/plan.md'
 const LEDGER = 'docs/aisdlc/csv-export/ledger.json'
@@ -216,8 +216,9 @@ describe("the plugin's own store", () => {
   test('grants nothing, however it is rewritten', async ($, on) => {
     // What 0.1 kept there, and a copy of a ledger with approvals nobody signed.
     const forged = JSON.parse(ledgerOf({ approvals: [await planApproval(), await planApproval({ gate: 'release', fingerprint: CODE, files: [] })] })) as Ledger
-    const store = { released: [CODE], 'seals:csv-export': ['0'.repeat(64)], [`ledger:${ROOT}:csv-export`]: forged, [`head:${ROOT}:csv-export`]: '0'.repeat(64) }
-    fakeProject(on, { files: BASE, store, git: GIT })
+    const fake = fakeProject(on, { files: BASE, store: { released: [CODE], 'seals:csv-export': ['0'.repeat(64)] }, git: GIT })
+    const root = await rootInStore($, fake)
+    fake.store.set(`ledger:${root}:csv-export`, forged).set(`head:${root}:csv-export`, '0'.repeat(64))
     const said = await $.tool.check(edit('src/export.ts'))
     expect(said.decision).toBe('deny')
     expect(said.reason).toContain('its approval is not signed')
@@ -253,13 +254,13 @@ describe("the plugin's own store", () => {
 describe("the store's copy of a ledger", () => {
   const CHECKED = '## Checked against\n\n| Source | Overlap | Conflict? | Resolution |\n| --- | --- | --- | --- |\n| csv-export | the orders page | no | |\n'
   const PDF_PLAN = `${CSV_PLAN.replaceAll('csv-export', 'pdf-export').replaceAll('src/export', 'src/pdf')}\n${CHECKED}`
-  const key = (feature: string) => `ledger:${ROOT}:${feature}`
   const others = Array.from({ length: 29 }, (_, at) => `ledger:/elsewhere:feature-${at}`)
 
   // Fail closed: this computer wrote the ledger before, the file is another one now, and it has nothing to compare with.
   test('when it is gone, the approvals in another ledger file do not count until a person approves again', async ($, on) => {
     const ledger = ledgerOf({ approvals: [await signedEntry('csv-export', await planApproval())] })
-    fakeProject(on, { files: { ...BASE, [LEDGER]: ledger }, store: { [`head:${ROOT}:csv-export`]: '1'.repeat(64) }, answer: () => 'Approve' })
+    const fake = fakeProject(on, { files: { ...BASE, [LEDGER]: ledger }, answer: () => 'Approve' })
+    fake.store.set(`head:${await rootInStore($, fake)}:csv-export`, '1'.repeat(64))
     const said = await $.tool.check(edit('src/export.ts'))
     expect(said.decision).toBe('deny')
     expect(said.reason).toContain('its own copy of it is gone')
@@ -272,9 +273,12 @@ describe("the store's copy of a ledger", () => {
     const stop = { kind: 'surprise' as const, detail: 'The orders table has no date column (needs a person).', files: [], at: new Date(NOW - 30_000).toISOString(), clearedAt: '' }
     const kept = JSON.parse(ledgerOf({ approvals: [approval], stops: [stop] })) as Ledger
     // 30 copies, the one of csv-export made first and written last. The file of csv-export is from before the stop.
-    const store = { [key('csv-export')]: kept, ...Object.fromEntries(others.map(one => [one, kept])), kept: [...others, key('csv-export')], [`head:${ROOT}:csv-export`]: '1'.repeat(64) }
     const files = { ...BASE, [LEDGER]: ledgerOf({ approvals: [approval] }), 'docs/aisdlc/pdf-export/plan.md': PDF_PLAN }
-    fakeProject(on, { files, store, answer: () => 'Approve' })
+    const fake = fakeProject(on, { files, answer: () => 'Approve' })
+    const root = await rootInStore($, fake)
+    const mine = `ledger:${root}:csv-export`
+    for (const one of [mine, ...others]) fake.store.set(one, kept)
+    fake.store.set('kept', [...others, mine]).set(`head:${root}:csv-export`, '1'.repeat(64))
     // Another feature's ledger is written: a 31st copy, so one has to go.
     expect((await $.command.run(approve('plan pdf-export'))).text).toContain('Approved by Pat Lee, and signed.')
     // The copy of csv-export is still there: it brings back the stop that the file does not have.

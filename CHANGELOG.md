@@ -16,7 +16,7 @@ Approvals are now signed with an SSH key. An SSH key is a pair of files: the pri
 - When you approve, you are told how many of the check results and review records were recorded on another computer. Those are not signed, and neither are stops.
 - Your computer keeps a copy of the ledgers it wrote last, so an older ledger that is put back cannot drop a stop or a newer approval. When that copy is gone and the ledger is not the one your computer last wrote, the approvals in it do not count there until you approve again.
 - You need OpenSSH 8.1 or later. Only SSH keys work for now, not GPG or S/MIME. The tests sign with a stand-in for `ssh-keygen`. Checking a real signature was tried on Linux, and signing with a real key has not been tried yet.
-- For contributors: `hooks/sign.ts` signs and checks, `tests/support.ts` has a stand-in for `ssh-keygen`, and `tests/sign.test.ts` covers forged, copied and unsigned approvals.
+- For contributors: `hooks/sign.ts` signs and checks, `tests/support.ts` has a stand-in for `ssh-keygen` and one for the plugin's store that a test can read and write, and `tests/sign.test.ts` covers forged, copied and unsigned approvals.
 
 ## 0.1.3
 

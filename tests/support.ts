@@ -2,7 +2,7 @@
 // Each hook here stands for the engine beneath the plugin: files, git, the clock and the person.
 
 import type { FsEntry, On, ProcessRunResult } from 'claude-code'
-import { mock, type MockClock } from 'claude-code/testing'
+import { mock, type Engine, type MockClock } from 'claude-code/testing'
 
 import { EMPTY, readConfig, type Approval, type Ledger, type Waiver } from '../hooks/project'
 import { keyPrint, messageOf, NAMESPACE } from '../hooks/sign'
@@ -56,6 +56,8 @@ export type Fake = {
   ssh: Ssh
   /** Every file the plugin read, in order. */
   read: string[]
+  /** The plugin's own store, by key. A test may read it, and write into it as a forger or an earlier session would. */
+  store: Map<string, unknown>
 }
 
 export type Options = {
@@ -113,7 +115,19 @@ export function fakeProject(on: On, options: Options): Fake {
   const ssh: Ssh = { keys: [PAT_KEY], locked: [], hasTerminal: false, isBroken: false, hasImpostor: false, ran: [] }
   const read: string[] = []
 
-  mock.store(on, options.store)
+  // The store keeps JSON, as the engine's does: what is read is a copy of what was set.
+  const store = new Map<string, unknown>(Object.entries(options.store ?? {}))
+  const copyOf = (value: unknown): unknown => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
+  on('store.get', (_, e) => ({ value: copyOf(store.get(e.key)) }))
+  on('store.set', (_, e) => {
+    store.set(e.key, copyOf(e.value))
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    store.delete(e.key)
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: [...store.keys()] }))
   mock.env(on, { HOME, TMPDIR: '/tmp', ...options.env })
   const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -235,7 +249,21 @@ export function fakeProject(on: On, options: Options): Fake {
     })
   }
 
-  return { files, asked, clock, toasts, ssh, read }
+  return { files, asked, clock, toasts, ssh, read, store }
+}
+
+/**
+ * The project's folder as the plugin spells it in the keys of its own store: `/work` on Linux and macOS, and
+ * `D:/work` on Windows, where the engine puts a drive letter in front. A test that puts such a key into the store asks first:
+ * under a key with another spelling the plugin never finds the entry, and the test then checks nothing.
+ */
+export async function rootInStore($: Engine, fake: Fake): Promise<string> {
+  // Any call that the plugin judges makes it find the project, and it notes the folder of a project whose gates are on.
+  await $.tool.check({ tool: 'Edit', input: { file_path: `${ROOT}/README.md`, old_string: 'a', new_string: 'b' } })
+  const noted = fake.store.get('gated')
+  const root: unknown = Array.isArray(noted) ? noted[0] : undefined
+  if (typeof root !== 'string') throw new Error('The plugin has not noted the folder of this project.')
+  return root
 }
 
 const SETTINGS = { project: 'orders', gates: true, recordsDir: 'docs/aisdlc', testCommand: 'npm test', approvers: [{ name: 'Pat Lee', key: PAT_KEY }] }
