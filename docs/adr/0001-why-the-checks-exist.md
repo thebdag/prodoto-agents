@@ -86,3 +86,10 @@ To propose a new one, open an issue with the same five lines. No project names, 
 - **Step that should have caught it:** The review.
 - **Why:** Nothing said how bad a point has to be before it holds up the work.
 - **How to apply:** A defect stops the build, gives a wrong result, misses a requirement or lets a bad check pass. Everything else is a note.
+
+### L-012: An approval that named a person and proved none
+
+- **What was missed:** A review of the plugin found that an approval counted through the name git was set up with, and through hashes the plugin kept on one computer. A changed git name or a rewritten store could grant an approval.
+- **Step that should have caught it:** The approval gates.
+- **Why:** Nothing tied an approval to something that only the approver has.
+- **How to apply:** Only a signature by a key that the settings list for the approver counts, and what cannot be checked does not count. Whose key counts is read from the settings alone, never from the plugin's store or from a file made for the check.

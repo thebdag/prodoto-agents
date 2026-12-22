@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { definedIds, parentOf, readConfig, resolvePath, stateOf, within } from '../hooks/project'
+import { definedIds, parentOf, publicKey, readConfig, resolvePath, stateOf, within } from '../hooks/project'
 
 describe('readConfig', () => {
   test('reads the settings and fills in what is left out', () => {
     expect(readConfig('{ "gates": true, "recordsDir": "./records/", "testCommand": " npm test " }')).toEqual({
       config: {
+        project: '',
         recordsDir: 'records',
         gates: true,
         approvers: [],
+        unkeyed: [],
         testCommand: 'npm test',
         deployCommands: [],
         otherSpecs: [],
@@ -17,6 +19,34 @@ describe('readConfig', () => {
       },
       problem: '',
     })
+  })
+
+  test('reads each approver with the public key they sign with', () => {
+    const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+    const approvers = [
+      { name: ' Pat  Lee ', key: `${key} pat@laptop` },
+      { name: 'Sam Roe', key: `key::${key}` },
+      // The same name twice counts once, so a second entry cannot bring a second key in under it.
+      { name: 'Pat Lee', key: key.replace('IOMq', 'IXXX') },
+      { name: 'No Key' },
+      { name: 'Bad Key', key: 'ssh-ed25519 short' },
+      'Old Style',
+      { key },
+    ]
+    const { config } = readConfig(JSON.stringify({ project: ' orders ', approvers }))
+    expect(config.project).toBe('orders')
+    expect(config.approvers).toEqual([{ name: 'Pat Lee', key }, { name: 'Sam Roe', key }])
+    expect(config.unkeyed).toEqual(['No Key', 'Bad Key', 'Old Style'])
+  })
+
+  test('a public key is one line with a type and a body, and nothing that could start another line', () => {
+    const body = 'AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+    expect(publicKey(`ssh-ed25519 ${body} a comment with spaces`)).toBe(`ssh-ed25519 ${body}`)
+    expect(publicKey(`sk-ssh-ed25519@openssh.com ${body}`)).toBe(`sk-ssh-ed25519@openssh.com ${body}`)
+    expect(publicKey(`ecdsa-sha2-nistp256 ${body}`)).toBe(`ecdsa-sha2-nistp256 ${body}`)
+    for (const bad of ['', body, `ssh-ed25519 ${body}\nmallory ssh-ed25519 ${body}`, `ssh-ed25519\n${body}`, `-----BEGIN OPENSSH PRIVATE KEY-----`, `ssh-ed25519 ${body.slice(0, 20)}`]) {
+      expect(publicKey(bad), bad).toBeUndefined()
+    }
   })
 
   // A broken settings file must never open the lock.

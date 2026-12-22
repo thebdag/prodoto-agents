@@ -114,7 +114,7 @@ export async function lookAfter($: EngineInterface, before: Before, command: str
     let tries = 0
     const isUnwritten = result === 'failed' && (await hasUntouchedFiles($, project, lock, run.check))
     await changeLedger($, project, lock.docs.name, old => {
-      const since = [...old.approvals].reverse().find(one => one.gate === 'plan')?.at ?? ''
+      const since = lock.last?.at ?? ''
       const isEarly = result === 'failed' && isUnwritten && !old.runs.some(one => one.command === run.check && one.at > since)
       const runs = [...old.runs, { command: run.check, ok: result === 'passed', at, code: hash, ...(isEarly ? { isEarly } : {}) }]
       const same = runs.filter(one => one.command === run.check && one.at > since && !one.isEarly)

@@ -3,24 +3,27 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { CheckResult, FeatureView, ProofView, ReviewView, Size, Snapshot, Stage } from '../types'
-import { branchFiles, changedFiles, codeHash, committedFiles, currentBranch, defaultBranch, head, isAncestor, isApprovedCode, mainRefs } from './git'
+import { branchFiles, changedFiles, codeHash, committedFiles, currentBranch, defaultBranch, head, isAncestor, isApprovedCode, ledgersAt, mainRefs } from './git'
 import { isPlanned, plannedFiles, proof, readiness, tasks, type PlannedFile, type Source, type Task } from './plan'
 import {
+  asLedger,
   changeLedger,
   DECISIONS,
   definedIds,
   featureNames,
+  hasLostCopy,
   LEARNINGS,
   readLedger,
   readText,
   recordsOf,
-  releasedCode,
   texts,
   stateOf,
   type Approval,
   type Ledger,
   type Project,
+  type Waiver,
 } from './project'
+import { lastSigned, signedOnes } from './sign'
 import { canonical, firstHeading, frontmatter, sha256, short, squash } from './text'
 
 export type Docs = {
@@ -37,14 +40,15 @@ export type Docs = {
 export type Lock = {
   docs: Docs
   ledger: Ledger
-  isTrusted: boolean
   planned: PlannedFile[]
   list: Task[]
   /** The plan approval that counts now. Absent, the code is locked. */
   approval: Approval | undefined
-  /** The last plan approval, whether it counts or not. */
+  /** The last plan approval an approver signed, whether the plan is still the same or not. */
   last: Approval | undefined
   release: Approval | undefined
+  /** The waivers an approver signed that have not expired. */
+  waivers: Waiver[]
   stops: string[]
   reason: string
 }
@@ -82,18 +86,16 @@ export function today(now: number): string {
   return new Date(now).toISOString().slice(0, 10)
 }
 
-export function liveWaivers(ledger: Ledger, day: string): Ledger['waivers'] {
-  return ledger.waivers.filter(one => one.expires >= day)
-}
+const ofGate = (ledger: Ledger, gate: Approval['gate']) => ledger.approvals.filter(one => one.gate === gate)
 
-function lastOf(ledger: Ledger, gate: Approval['gate']): Approval | undefined {
-  return ledger.approvals.filter(one => one.gate === gate).at(-1)
-}
+const LOST_COPY =
+  'the ledger is not the one this computer last wrote, and its own copy of it is gone. It cannot tell a pulled ledger from an old one put back, so the approvals in it do not count here. Approve the plan again'
 
 export async function readLock($: EngineInterface, project: Project, name: string): Promise<Lock> {
   const docs = await readDocs($, project, name)
-  let { ledger, isTrusted } = await readLedger($, project, name)
-  const last = isTrusted ? lastOf(ledger, 'plan') : undefined
+  let ledger = await readLedger($, project, name)
+  // Only an approval that an approver signed counts. One that is forged, copied from elsewhere or from before 0.2.0 is passed over.
+  const { approval: last, trouble } = await lastSigned($, project, name, ofGate(ledger, 'plan'))
   const planned = plannedFiles(docs.plan ?? '')
   const isLive = (stop: Ledger['stops'][number]) => stop.clearedAt === '' && (last === undefined || stop.at > last.at)
 
@@ -116,25 +118,26 @@ export async function readLock($: EngineInterface, project: Project, name: strin
   }
 
   const stops = ledger.stops.filter(isLive).map(stop => stop.detail)
-  const release = isTrusted ? lastOf(ledger, 'release') : undefined
+  const { approval: release } = await lastSigned($, project, name, ofGate(ledger, 'release'))
   const isReleased = last !== undefined && release !== undefined && release.at >= last.at
-  const live = new Set(liveWaivers(ledger, today(await $.clock.now())).map(one => one.id))
+  const day = today(await $.clock.now())
+  const waivers = (await signedOnes($, project, name, ledger.waivers, 'waiver')).filter(one => one.expires >= day)
+  const live = new Set(waivers.map(one => one.id))
   let reason = ''
-  if (!isTrusted) reason = 'the approvals were changed outside Prodoto, or came from another computer, so they do not count here'
-  else if (!last) reason = 'nobody has approved the plan yet'
+  if (!last) reason = trouble || ((await hasLostCopy($, project, name)) ? LOST_COPY : 'nobody has approved the plan yet')
   else if (last.fingerprint !== docs.fingerprint) reason = 'the plan, spec or intent changed after it was approved'
-  else if (last.waivers.some(id => !live.has(id))) reason = 'a waiver the approval relied on has expired'
+  else if (last.waivers.some(id => !live.has(id))) reason = 'a waiver the approval relied on has expired, or is not signed by an approver'
   else if (stops.length > 0) reason = `work stopped: ${stops.at(-1)}`
   else if (isReleased) reason = 'the release is approved, so the code is closed again'
   return {
     docs,
     ledger,
-    isTrusted,
     planned,
     list: tasks(docs.plan ?? ''),
     approval: reason === '' ? last : undefined,
     last,
     release: isReleased ? release : undefined,
+    waivers,
     stops,
     reason,
   }
@@ -143,6 +146,24 @@ export async function readLock($: EngineInterface, project: Project, name: strin
 export async function readLocks($: EngineInterface, project: Project): Promise<Lock[]> {
   const out: Lock[] = []
   for (const name of await featureNames($, project)) out.push(await readLock($, project, name))
+  return out
+}
+
+/**
+ * The code fingerprints an approver signed a release for: in the ledgers of this working copy, and in those of
+ * `commit` when one is given. A branch carries its own release approval, so it counts on every computer.
+ * The plugin's store is not asked: what it holds grants nothing.
+ */
+export async function approvedCode($: EngineInterface, project: Project, commit = ''): Promise<Set<string>> {
+  const out = new Set<string>()
+  const add = async (feature: string, ledger: Ledger) => {
+    for (const one of await signedOnes($, project, feature, ofGate(ledger, 'release'), 'approval')) out.add(one.fingerprint)
+  }
+  for (const name of await featureNames($, project)) await add(name, await readLedger($, project, name))
+  for (const { feature, text } of commit === '' ? [] : await ledgersAt($, project, commit)) {
+    const ledger = asLedger(text)
+    if (ledger) await add(feature, ledger)
+  }
   return out
 }
 
@@ -198,7 +219,7 @@ async function onDisk($: EngineInterface, root: string, path: string, listed: Ma
 }
 
 export async function checksFor($: EngineInterface, project: Project, lock: Lock): Promise<CheckResult[]> {
-  const { docs, ledger, isTrusted } = lock
+  const { docs, ledger } = lock
   const existing = new Set<string>()
   const spelled = new Map<string, string>()
   const listed = new Map<string, Promise<string[]>>()
@@ -209,7 +230,7 @@ export async function checksFor($: EngineInterface, project: Project, lock: Lock
     if (found.spelled) spelled.set(file.path, found.spelled)
   }
   const { sources, duplicates } = await sourcesFor($, project, docs.name)
-  const items = isTrusted ? liveWaivers(ledger, today(await $.clock.now())).map(one => one.item) : []
+  const items = lock.waivers.map(one => one.item)
   return readiness(
     {
       size: docs.size,
@@ -222,7 +243,7 @@ export async function checksFor($: EngineInterface, project: Project, lock: Lock
       duplicateDecisions: duplicates,
       existing,
       spelled,
-      // Also from a ledger that came from another computer: it only says who made a file.
+      // Also from approvals that do not count: this only says who made a file.
       ours: new Set([...ledger.approvals, ...ledger.elsewhere].flatMap(one => texts(one.files))),
     },
     new Set(items),
@@ -252,7 +273,7 @@ export async function reviewFor($: EngineInterface, project: Project, lock: Lock
   if (isWaived) return { ...view, ok: true, problem: 'waived' }
   if (text === undefined) return { ...view, ok: false, problem: `no review of the ${gate} yet` }
   const current = await gateFingerprint($, project, lock.docs, gate)
-  const ran = lock.isTrusted ? lock.ledger.agents.filter(one => one.gate === gate) : []
+  const ran = lock.ledger.agents.filter(one => one.gate === gate)
   const missing = ['advocate', 'adversary'].filter(agent => !ran.some(one => one.agent === agent))
   const isSettled = ran.some(one => one.agent === 'reconciler' && one.fingerprint === current)
   let problem = ''
@@ -268,7 +289,7 @@ export async function reviewFor($: EngineInterface, project: Project, lock: Lock
 export function proofsFor(project: Project, lock: Lock, code: string | undefined): ProofView[] {
   const real = proof(lock.docs.plan ?? '')
   const out: ProofView[] = checkCommands(project, lock).map(command => {
-    const last = (lock.isTrusted ? lock.ledger.runs : []).filter(run => squash(run.command) === command).at(-1)
+    const last = lock.ledger.runs.filter(run => squash(run.command) === command).at(-1)
     const task = lock.list.filter(one => one.checks.map(squash).includes(command)).map(one => one.id)
     const isReal = real?.commands.map(squash).includes(command) ?? false
     const label = [...(command === squash(project.config.testCommand) ? ['all tests'] : []), ...task, ...(isReal ? ['real-world proof'] : [])].join(', ')
@@ -305,7 +326,7 @@ const PASSED = (project: Project, lock: Lock, command: string) =>
 export async function viewOf($: EngineInterface, project: Project, lock: Lock): Promise<FeatureView> {
   const { docs, ledger } = lock
   const records = recordsOf(project)
-  const waived = new Set(lock.isTrusted ? liveWaivers(ledger, today(await $.clock.now())).map(one => one.item) : [])
+  const waived = new Set(lock.waivers.map(one => one.item))
   const isMerged = stateOf(await readText($, `${records}/${docs.name}/ship.md`)) === 'merged'
   const isSamePlan = lock.last?.fingerprint === docs.fingerprint
   // After a release: is the code of this branch still what was approved?
@@ -317,7 +338,7 @@ export async function viewOf($: EngineInterface, project: Project, lock: Lock): 
   const isMoved =
     isOnBranch &&
     (((await changedFiles($, project)) ?? []).length > 0 ||
-      !(await isApprovedCode($, project, project.root, mainRefs(await defaultBranch($, project), true), await head($, project.root), await releasedCode($))))
+      !(await isApprovedCode($, project, project.root, mainRefs(await defaultBranch($, project), true), await head($, project.root), await approvedCode($, project))))
   const isReleased = lock.release !== undefined && isSamePlan
   const isApproved = lock.approval !== undefined || (isReleased && !isMoved)
   const checks = (await checksFor($, project, lock)).map(one => (isApproved && !one.ok ? { ...one, ok: true, problems: [] } : one))
@@ -330,7 +351,8 @@ export async function viewOf($: EngineInterface, project: Project, lock: Lock): 
   const isBuilt = taskViews.length > 0 && taskViews.every(task => task.isProven)
 
   let stage: Stage
-  if (isReleased || (isMerged && !lock.isTrusted)) stage = isMerged ? 'done' : 'ship'
+  // A merged feature whose approvals do not count here, such as one from before 0.2.0, stays done.
+  if (isReleased || (isMerged && !lock.last)) stage = isMerged ? 'done' : 'ship'
   else if (lock.approval || (lock.stops.length > 0 && lock.last)) stage = isBuilt && lock.approval ? 'verify' : 'build'
   else if (docs.size === 'small' || docs.plan !== undefined) stage = 'plan'
   else if (docs.intent === undefined) stage = 'intent'
